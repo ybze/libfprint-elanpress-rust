@@ -1,0 +1,25 @@
+--- a/libfprint/drivers/elan.c
++++ b/libfprint/drivers/elan.c
+@@ -789,6 +789,7 @@
+     }
+   else
+     {
++      fp_info ("Calibration complete; place finger on sensor now");
+       elan_capture (FPI_DEVICE_ELAN (dev));
+     }
+ }
+@@ -802,7 +803,14 @@
+ 
+   g_return_if_fail (!self->active);
+   self->active = TRUE;
++  fp_info ("Calibrating sensor; keep finger off until calibration completes");
+   self->calib_atts_left = ELAN_CALIBRATION_ATTEMPTS (self->dev_type);
++  /* Measured calibration cycles on 0c4d/0187 take up to ~3 s. Allow
++   * up to 100 polls (~5 s), keeping the existing status/background checks.
++   */
++  if (self->fw_ver == 0x0187 &&
++      g_usb_device_get_pid (fpi_device_get_usb_device (FP_DEVICE (self))) == 0x0c4d)
++    self->calib_atts_left = 100;
+ 
+   FpiSsm *ssm = fpi_ssm_new (FP_DEVICE (self), calibrate_run_state,
+                              CALIBRATE_NUM_STATES);

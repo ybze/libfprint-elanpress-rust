@@ -1,0 +1,52 @@
+--- a/libfprint/drivers/elan.c
++++ b/libfprint/drivers/elan.c
+@@ -561,21 +561,25 @@
+       break;
+ 
+     case CAPTURE_CHECK_ENOUGH_FRAMES:
+-      r = elan_save_img_frame (self);
+-      if (r < 0)
+-        {
+-          fpi_ssm_mark_failed (ssm, fpi_device_error_new (FP_DEVICE_ERROR_GENERAL));
+-        }
+-      else if (self->num_frames < ELAN_MAX_FRAMES)
+-        {
+-          /* quickly stop if finger is removed */
+-          self->cmd_timeout = ELAN_FINGER_TIMEOUT;
+-          fpi_ssm_jump_to_state (ssm, CAPTURE_WAIT_FINGER);
+-        }
+-      else
+-        {
+-          fpi_ssm_next_state (ssm);
+-        }
++      if (self->num_frames < ELAN_MAX_FRAMES)
++        {
++          r = elan_save_img_frame (self);
++          if (r < 0)
++            {
++              fpi_ssm_mark_failed (ssm, fpi_device_error_new (FP_DEVICE_ERROR_GENERAL));
++              break;
++            }
++          if (self->num_frames == ELAN_MAX_FRAMES)
++            fp_info ("Frame buffer full; lift finger to finish this press");
++        }
++
++      /* A full buffer is not evidence that the finger was removed. Keep
++       * draining frames without saving more until pre-scan times out, or
++       * the operation is cancelled. Otherwise stop_capture_complete reports
++       * finger-off and the next calibration can capture the finger as background.
++       */
++      self->cmd_timeout = ELAN_FINGER_TIMEOUT;
++      fpi_ssm_jump_to_state (ssm, CAPTURE_WAIT_FINGER);
+       break;
+     }
+ }
+@@ -588,7 +592,7 @@
+ 
+   G_DEBUG_HERE ();
+ 
+-  /* either max frames captured or timed out waiting for the next frame */
++  /* Finger removed (pre-scan timeout), or capture completed in emulation. */
+   if (!error ||
+       (g_error_matches (error, G_USB_DEVICE_ERROR, G_USB_DEVICE_ERROR_TIMED_OUT) &&
+        fpi_ssm_get_cur_state (ssm) == CAPTURE_WAIT_FINGER))

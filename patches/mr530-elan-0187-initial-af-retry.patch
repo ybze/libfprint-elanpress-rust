@@ -1,0 +1,48 @@
+--- a/libfprint/drivers/elan.c
++++ b/libfprint/drivers/elan.c
+@@ -66,6 +66,7 @@
+   unsigned char   frame_height;
+   unsigned char   raw_frame_height;
+   int             num_frames;
++  unsigned int    prescan_af_retries;
+   GSList         *frames;
+   /* end state */
+ };
+@@ -93,6 +94,7 @@
+   g_slist_free_full (elandev->frames, g_free);
+   elandev->frames = NULL;
+   elandev->num_frames = 0;
++  elandev->prescan_af_retries = 0;
+ }
+ 
+ static void
+@@ -540,8 +542,29 @@
+        * 0xff - device not calibrated (probably) */
+       if (self->last_read && self->last_read[0] == 0x55)
+         {
++          self->prescan_af_retries = 0;
+           fpi_image_device_report_finger_status (idev, TRUE);
+           elan_run_cmd (ssm, dev, &get_image_cmd, ELAN_CMD_TIMEOUT);
++        }
++      else if (self->last_read && self->last_read[0] == 0xaf &&
++               self->num_frames == 0 && self->fw_ver == 0x0187 &&
++               g_usb_device_get_pid (fpi_device_get_usb_device (dev)) == 0x0c4d)
++        {
++          /* Observed before the first image after recalibration on 0c4d/0187.
++           * Its meaning is unknown: wait without reporting finger-off, taking
++           * an image or accepting a scan. Bound consecutive delayed retries.
++           */
++          if (self->prescan_af_retries < 100)
++            {
++              self->prescan_af_retries++;
++              fp_dbg ("Initial pre-scan 0xaf; retry %u/100", self->prescan_af_retries);
++              fpi_ssm_jump_to_state_delayed (ssm, CAPTURE_WAIT_FINGER, 10);
++            }
++          else
++            {
++              fp_warn ("Initial pre-scan 0xaf persisted for 100 retries");
++              fpi_ssm_mark_failed (ssm, fpi_device_error_new (FP_DEVICE_ERROR_PROTO));
++            }
+         }
+       else if (self->dev_type == ELAN_0C58 && self->last_read &&
+                (self->last_read[0] == 0x00 || self->last_read[0] == 0xaf))

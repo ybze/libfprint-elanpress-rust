@@ -1,0 +1,14 @@
+diff --git a/libfprint/drivers/elan.c b/libfprint/drivers/elan.c
+index 36653fb..a53461f 100644
+--- a/libfprint/drivers/elan.c
++++ b/libfprint/drivers/elan.c
+@@ -533,6 +533,9 @@ capture_run_state (FpiSsm *ssm, FpDevice *dev)
+       break;
+ 
+     case CAPTURE_READ_DATA:
++      if (self->last_read)
++        fp_dbg ("pre-scan response: 0x%02x (frames=%d)",
++                self->last_read[0], self->num_frames);
+       /* 0x55 - finger present
+        * 0xff - device not calibrated (probably) */
+       if (self->last_read && self->last_read[0] == 0x55)

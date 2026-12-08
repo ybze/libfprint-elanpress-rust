@@ -1,0 +1,97 @@
+--- a/libfprint/drivers/elan.c
++++ b/libfprint/drivers/elan.c
+@@ -67,6 +67,7 @@
+   unsigned char   raw_frame_height;
+   int             num_frames;
+   unsigned int    prescan_af_retries;
++  gint64          post_af_deadline;
+   GSList         *frames;
+   /* end state */
+ };
+@@ -95,6 +96,7 @@
+   elandev->frames = NULL;
+   elandev->num_frames = 0;
+   elandev->prescan_af_retries = 0;
++  elandev->post_af_deadline = 0;
+ }
+ 
+ static void
+@@ -523,6 +525,19 @@
+   FpImageDevice *idev = FP_IMAGE_DEVICE (dev);
+   FpiDeviceElan *self = FPI_DEVICE_ELAN (dev);
+   int r;
++  int remaining_ms = ELAN_CMD_TIMEOUT;
++
++  if (self->post_af_deadline)
++    {
++      gint64 remaining = self->post_af_deadline - g_get_monotonic_time ();
++      if (remaining <= 0)
++        {
++          fp_warn ("No confirmed finger removal within 3 seconds after mid-capture 0xaf");
++          fpi_ssm_mark_failed (ssm, fpi_device_error_new (FP_DEVICE_ERROR_PROTO));
++          return;
++        }
++      remaining_ms = (remaining + 999) / 1000;
++    }
+ 
+   switch (fpi_ssm_get_cur_state (ssm))
+     {
+@@ -531,7 +546,8 @@
+       break;
+ 
+     case CAPTURE_WAIT_FINGER:
+-      elan_run_cmd (ssm, dev, &pre_scan_cmd, -1);
++      elan_run_cmd (ssm, dev, &pre_scan_cmd,
++                    self->post_af_deadline ? MIN (self->cmd_timeout, remaining_ms) : -1);
+       break;
+ 
+     case CAPTURE_READ_DATA:
+@@ -544,7 +560,22 @@
+         {
+           self->prescan_af_retries = 0;
+           fpi_image_device_report_finger_status (idev, TRUE);
+-          elan_run_cmd (ssm, dev, &get_image_cmd, ELAN_CMD_TIMEOUT);
++          elan_run_cmd (ssm, dev, &get_image_cmd, MIN (ELAN_CMD_TIMEOUT, remaining_ms));
++        }
++      else if (self->last_read && self->last_read[0] == 0xaf &&
++               self->num_frames > 0 && self->fw_ver == 0x0187 &&
++               g_usb_device_get_pid (fpi_device_get_usb_device (dev)) == 0x0c4d)
++        {
++          /* 0xaf does not prove finger-off. Freeze this press's frames, drain
++           * any later images, and require the normal pre-scan timeout before
++           * submitting. Do not extend the deadline on further af/55 replies.
++           */
++          if (!self->post_af_deadline)
++            {
++              self->post_af_deadline = g_get_monotonic_time () + 3 * G_USEC_PER_SEC;
++              fp_info ("Mid-capture 0xaf; frames frozen, lift finger to finish");
++            }
++          fpi_ssm_jump_to_state_delayed (ssm, CAPTURE_WAIT_FINGER, 10);
+         }
+       else if (self->last_read && self->last_read[0] == 0xaf &&
+                self->num_frames == 0 && self->fw_ver == 0x0187 &&
+@@ -584,7 +615,7 @@
+       break;
+ 
+     case CAPTURE_CHECK_ENOUGH_FRAMES:
+-      if (self->num_frames < ELAN_MAX_FRAMES)
++      if (!self->post_af_deadline && self->num_frames < ELAN_MAX_FRAMES)
+         {
+           r = elan_save_img_frame (self);
+           if (r < 0)
+@@ -614,6 +645,15 @@
+   FpiDeviceElan *self = FPI_DEVICE_ELAN (_dev);
+ 
+   G_DEBUG_HERE ();
++
++  /* A timeout clipped to the ambiguity deadline is not evidence of lift. */
++  if (self->post_af_deadline && g_get_monotonic_time () >= self->post_af_deadline &&
++      g_error_matches (error, G_USB_DEVICE_ERROR, G_USB_DEVICE_ERROR_TIMED_OUT))
++    {
++      g_clear_error (&error);
++      error = fpi_device_error_new_msg (FP_DEVICE_ERROR_PROTO,
++                                       "No confirmed finger removal after mid-capture 0xaf");
++    }
+ 
+   /* Finger removed (pre-scan timeout), or capture completed in emulation. */
+   if (!error ||

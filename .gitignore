@@ -1,0 +1,10 @@
+/work/
+/private/
+/test-storage.variant
+*.pgm
+*.npz
+__pycache__/
+*.pyc
+/target/
+/result
+/result-*
