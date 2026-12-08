@@ -5,6 +5,7 @@
 //! and guided enrollment UI, and a minimal C ABI (`staticlib`) in [`ffi`] for
 //! static linking into a standard `libfprint` driver.
 
+pub mod dataset;
 pub mod ffi;
 
 /// ABI version returned by `elanpress_core_api_version`.
@@ -56,7 +57,12 @@ pub enum EnrollAction {
 ///
 /// ELAN wire layout stores `w` columns, each of height `h` (`raw_px[y + x * h]`),
 /// and rotates to `out[y * w + x]`.
-pub fn rotate_column_major_le16(raw_le: &[u8], width: usize, height: usize, out: &mut [u16]) -> bool {
+pub fn rotate_column_major_le16(
+    raw_le: &[u8],
+    width: usize,
+    height: usize,
+    out: &mut [u16],
+) -> bool {
     let Some(npix) = width.checked_mul(height) else {
         return false;
     };
@@ -154,7 +160,13 @@ mod tests {
     fn touch_measurement_distinguishes_clear_and_touch() {
         let bg = vec![2000u16; 100];
         let clear = vec![2010u16; 100];
-        let s_clear = measure_touch(&clear, &bg, DEFAULT_TOUCH_PIXEL_DELTA, DEFAULT_TOUCH_MIN_COVERAGE).unwrap();
+        let s_clear = measure_touch(
+            &clear,
+            &bg,
+            DEFAULT_TOUCH_PIXEL_DELTA,
+            DEFAULT_TOUCH_MIN_COVERAGE,
+        )
+        .unwrap();
         assert!(!s_clear.has_touch);
         assert_eq!(s_clear.coverage, 0.0);
         assert!((s_clear.mean_delta - 10.0).abs() < 1e-3);
@@ -163,7 +175,13 @@ mod tests {
         for px in touch.iter_mut().take(50) {
             *px = 5000;
         }
-        let s_touch = measure_touch(&touch, &bg, DEFAULT_TOUCH_PIXEL_DELTA, DEFAULT_TOUCH_MIN_COVERAGE).unwrap();
+        let s_touch = measure_touch(
+            &touch,
+            &bg,
+            DEFAULT_TOUCH_PIXEL_DELTA,
+            DEFAULT_TOUCH_MIN_COVERAGE,
+        )
+        .unwrap();
         assert!(s_touch.has_touch);
         assert!((s_touch.coverage - 0.5).abs() < 1e-6);
         assert!((s_touch.mean_delta - 1500.0).abs() < 1e-3);

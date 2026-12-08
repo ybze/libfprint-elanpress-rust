@@ -1,0 +1,9 @@
+[package]
+name = "elanpress-capture"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Isolated ELAN raw fingerprint dataset capture and inspection"
+
+[dependencies]
+elanpress-core = { path = "../elanpress-core" }
