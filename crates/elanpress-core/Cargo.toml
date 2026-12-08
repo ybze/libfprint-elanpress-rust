@@ -1,0 +1,10 @@
+[package]
+name = "elanpress-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Core image processing, mosaic enrollment, and matching engine for ELAN press fingerprint sensors"
+
+[lib]
+name = "elanpress_core"
+crate-type = ["rlib", "staticlib"]
