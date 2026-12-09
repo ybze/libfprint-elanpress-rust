@@ -3,6 +3,13 @@
 version = 4
 
 [[package]]
+name = "elanpress-bench"
+version = "0.1.0"
+dependencies = [
+ "elanpress-core",
+]
+
+[[package]]
 name = "elanpress-capture"
 version = "0.1.0"
 dependencies = [

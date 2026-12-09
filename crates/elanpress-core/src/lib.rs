@@ -7,6 +7,9 @@
 
 pub mod dataset;
 pub mod ffi;
+pub mod fft;
+pub mod matcher;
+pub mod preprocess;
 
 /// ABI version returned by `elanpress_core_api_version`.
 pub const ELANPRESS_CORE_API_VERSION: u32 = 1;

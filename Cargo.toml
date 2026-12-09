@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/elanpress-core",
     "crates/elanpress-capture",
+    "crates/elanpress-bench",
 ]
 
 [workspace.package]
