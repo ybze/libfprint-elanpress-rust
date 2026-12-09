@@ -1,7 +1,7 @@
 //! Small-sensor two-stage matcher. Scores are similarity measurements, NOT
 //! calibrated probabilities or a production authentication decision.
 use crate::fft::{Complex, Fft2D};
-use crate::preprocess::RidgeImage;
+use crate::preprocess::{RidgeImage, canonical_ridges, normalized_orientation};
 
 const FW: usize = 128;
 const FH: usize = 64;
@@ -53,6 +53,10 @@ pub struct MatchScore {
 #[derive(Clone)]
 pub struct PreparedFrame {
     image: RidgeImage,
+    // Pose proposals/refinement use codec-canonical ridges, while verification
+    // retains the original f32 image. This avoids lossy storage flipping discrete
+    // search basins; it does not quantize or relax identity evidence.
+    alignment: RidgeImage,
     spectrum: Vec<Complex>,
     contact: usize,
 }
@@ -158,10 +162,14 @@ impl Matcher {
                 && image.pixels.iter().all(|x| x.is_finite()),
             "matcher requires a finite 150x52 ridge image"
         );
-        let spectrum = spectrum(&self.fft, &image, 0.);
+        let mut alignment = image.clone();
+        alignment.pixels = canonical_ridges(&image.pixels);
+        alignment.orientation = normalized_orientation(&alignment.pixels, &alignment.mask, 150, 52);
+        let spectrum = spectrum(&self.fft, &alignment, 0.);
         let contact = image.mask.iter().filter(|&&x| x).count();
         PreparedFrame {
             image,
+            alignment,
             spectrum,
             contact,
         }
@@ -171,7 +179,7 @@ impl Matcher {
         let rotations = (-10..=10)
             .map(|i| {
                 let a = i as f32 * 4.;
-                (a, spectrum(&self.fft, &frame.image, a))
+                (a, spectrum(&self.fft, &frame.alignment, a))
             })
             .collect();
         PreparedProbe { frame, rotations }
@@ -356,7 +364,7 @@ impl Matcher {
                             };
                             let stride = if translation > 0.5 { 4 } else { 3 };
                             let (ncc, n, _, _) =
-                                global(&template.image, &probe.frame.image, q, stride);
+                                global(&template.alignment, &probe.frame.alignment, q, stride);
                             let ratio = n as f32 * (stride * stride) as f32
                                 / template.contact.min(probe.frame.contact) as f32;
                             if n * stride * stride >= MIN_OVERLAP && ratio >= 0.35 && ncc > value {
@@ -524,6 +532,7 @@ fn verify(a: &PreparedFrame, b: &PreparedFrame, p: Pose, fft: &Fft2D) -> MatchSc
     let h = a.image.height;
     // Warp once; local micro-shifts operate in the reference coordinate system.
     let mut warped = vec![0.; w * h];
+    let mut warped_alignment = vec![0.; w * h];
     let mut valid = vec![false; w * h];
     let mut warped_orientation = vec![[0.; 2]; w * h];
     let (s2, c2) = (2. * p.angle.to_radians()).sin_cos();
@@ -539,6 +548,9 @@ fn verify(a: &PreparedFrame, b: &PreparedFrame, p: Pose, fft: &Fft2D) -> MatchSc
             if let Some((v, o)) = sample(&b.image, sx, sy) {
                 warped_orientation[y * w + x] = [c2 * o[0] - s2 * o[1], s2 * o[0] + c2 * o[1]];
                 warped[y * w + x] = v;
+                // Estimate the ONE shared displacement field on canonical
+                // ridges, but evaluate every evidence channel on original data.
+                warped_alignment[y * w + x] = sample(&b.alignment, sx, sy).expect("same mask").0;
                 valid[y * w + x] = true;
                 let i = y * w + x;
                 if a.image.mask[i] {
@@ -592,7 +604,7 @@ fn verify(a: &PreparedFrame, b: &PreparedFrame, p: Pose, fft: &Fft2D) -> MatchSc
                             let i = y * w + x;
                             let j = (y as i32 + dy) as usize * w + (x as i32 + dx) as usize;
                             if a.image.mask[i] && valid[j] {
-                                st.add(a.image.pixels[i], warped[j]);
+                                st.add(a.alignment.pixels[i], warped_alignment[j]);
                             }
                         }
                     }
@@ -605,7 +617,7 @@ fn verify(a: &PreparedFrame, b: &PreparedFrame, p: Pose, fft: &Fft2D) -> MatchSc
                 }
             }
             if best.3 > 0 {
-                sum += best.0;
+                let mut block_stats = Stats::default();
                 let mut block_orientation = 0.;
                 let mut count = 0usize;
                 for y in by..by + 16 {
@@ -613,6 +625,7 @@ fn verify(a: &PreparedFrame, b: &PreparedFrame, p: Pose, fft: &Fft2D) -> MatchSc
                         let i = y * w + x;
                         let j = (y as i32 + best.2) as usize * w + (x as i32 + best.1) as usize;
                         if a.image.mask[i] && valid[j] {
+                            block_stats.add(a.image.pixels[i], warped[j]);
                             let t = a.image.orientation[i];
                             let o = warped_orientation[j];
                             block_orientation += t[0] * o[0] + t[1] * o[1];
@@ -621,7 +634,10 @@ fn verify(a: &PreparedFrame, b: &PreparedFrame, p: Pose, fft: &Fft2D) -> MatchSc
                     }
                 }
                 local_orientation += block_orientation / count.max(1) as f32;
-                if best.0 >= 0.65 {
+                let block_ncc =
+                    block_stats.ncc() - 0.01 * (best.1 * best.1 + best.2 * best.2) as f32;
+                sum += block_ncc;
+                if block_ncc >= 0.65 {
                     strong += 1.;
                 }
                 blocks.push((bx, by, best.1, best.2));
@@ -651,7 +667,14 @@ fn verify(a: &PreparedFrame, b: &PreparedFrame, p: Pose, fft: &Fft2D) -> MatchSc
     // One shared +/-1px field for every channel; no independent detail search.
     // Bilinear interpolation avoids artificial high-frequency tile seams.
     let corrected = elastic_warp(&warped, &valid, w, h, min_x, min_y, &blocks);
-    let detail = detail_evidence(&a.image, &warped, &corrected, &valid, fft);
+    let detail = detail_evidence(
+        &a.image,
+        &a.alignment.orientation,
+        &warped,
+        &corrected,
+        &valid,
+        fft,
+    );
     let base = (0.50 * ncc.max(0.) + 0.35 * local.max(0.) + 0.15 * strong)
         * (0.8 + 0.2 * orient.max(0.))
         * (0.85 + 0.15 * coherence);
@@ -774,6 +797,7 @@ fn elastic_warp(
 /// Tapering avoids treating shared hard mask boundaries as biometric detail.
 fn detail_evidence(
     a: &RidgeImage,
+    orientation: &[[f32; 2]],
     warped: &[f32],
     corrected: &[f32],
     valid: &[bool],
@@ -786,8 +810,8 @@ fn detail_evidence(
     let mut direction = [0f32; 2];
     for (i, &ok) in valid.iter().enumerate() {
         if ok && a.mask[i] {
-            direction[0] += a.orientation[i][0];
-            direction[1] += a.orientation[i][1];
+            direction[0] += orientation[i][0];
+            direction[1] += orientation[i][1];
         }
     }
     let normal = 0.5 * direction[1].atan2(direction[0]);
@@ -918,6 +942,43 @@ fn phase_at_origin(spectrum: &[Complex]) -> (f32, f32) {
     let mean = (spectrum[0].re - peak) / (n - 1.);
     let variance = ((total_power - peak * peak) / (n - 1.) - mean * mean).max(1e-12);
     (peak, (peak - mean) / variance.sqrt())
+}
+
+#[cfg(test)]
+mod codec_geometry_tests {
+    use super::*;
+    use crate::{
+        mosaic::{CanvasPose, tests::image},
+        template::TemplatePatch,
+    };
+
+    #[test]
+    fn codec_canonical_geometry_retains_float_evidence() {
+        let m = Matcher::new();
+        let original = image(0., 0., 0., false);
+        let decoded = TemplatePatch::from_frame(&original, CanvasPose::default())
+            .unwrap()
+            .to_prepared_frame()
+            .unwrap();
+        let live = m.prepare(original);
+        assert_eq!(live.alignment.pixels, decoded.alignment.pixels);
+        assert_eq!(live.alignment.orientation, decoded.alignment.orientation);
+        assert!(
+            live.spectrum
+                .iter()
+                .zip(&decoded.spectrum)
+                .all(|(a, b)| a.re == b.re && a.im == b.im)
+        );
+        assert_ne!(live.image.pixels, decoded.image.pixels);
+        for (angle, dx, dy) in [(0., 0., 0.), (8., 6., 2.), (-12., -5., 4.)] {
+            let p = m.prepare_probe(m.prepare(image(angle, dx, dy, false)));
+            let a = m.compare(&live, &p);
+            let b = m.compare(&decoded, &p);
+            assert_eq!((a.dx, a.dy, a.angle_deg), (b.dx, b.dy, b.angle_deg));
+            assert!((a.score - b.score).abs() < 0.005, "{a:?} {b:?}");
+            assert!(a.score > 0.70 && b.score > 0.70);
+        }
+    }
 }
 
 #[cfg(test)]

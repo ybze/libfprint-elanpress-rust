@@ -9,10 +9,13 @@ pub mod dataset;
 pub mod ffi;
 pub mod fft;
 pub mod matcher;
+pub mod mosaic;
 pub mod preprocess;
+pub mod template;
 
-/// ABI version returned by `elanpress_core_api_version`.
-pub const ELANPRESS_CORE_API_VERSION: u32 = 1;
+/// ABI version 2 adds mosaic/template functions; all version-1 M0 symbols,
+/// signatures, status values and semantics remain unchanged.
+pub const ELANPRESS_CORE_API_VERSION: u32 = 2;
 
 /// Default sensor touch threshold in raw 14-bit ADC delta units (matches `elanpress`).
 pub const DEFAULT_TOUCH_PIXEL_DELTA: u16 = 1200;

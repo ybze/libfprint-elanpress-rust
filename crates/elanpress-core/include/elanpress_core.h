@@ -7,9 +7,10 @@
 #include <stdbool.h>
 
 /**
- * ABI version returned by `elanpress_core_api_version`.
+ * ABI version 2 adds mosaic/template functions; all version-1 M0 symbols,
+ * signatures, status values and semantics remain unchanged.
  */
-#define ELANPRESS_CORE_API_VERSION 1
+#define ELANPRESS_CORE_API_VERSION 2
 
 /**
  * Default sensor touch threshold in raw 14-bit ADC delta units (matches `elanpress`).
@@ -29,6 +30,31 @@ typedef enum ElanpressStatus {
   ELANPRESS_STATUS_INVALID_ARG = 1,
 } ElanpressStatus;
 
+typedef enum ElanpressEnrollOutcome {
+  ELANPRESS_ENROLL_OUTCOME_ACCEPTED,
+  ELANPRESS_ENROLL_OUTCOME_COMPLETED,
+  ELANPRESS_ENROLL_OUTCOME_RETRY_QUALITY,
+  ELANPRESS_ENROLL_OUTCOME_RETRY_NEED_OVERLAP,
+  ELANPRESS_ENROLL_OUTCOME_RETRY_MOVE_FINGER,
+} ElanpressEnrollOutcome;
+
+typedef enum ElanpressGuidance {
+  ELANPRESS_GUIDANCE_CENTER,
+  ELANPRESS_GUIDANCE_UP,
+  ELANPRESS_GUIDANCE_UP_RIGHT,
+  ELANPRESS_GUIDANCE_RIGHT,
+  ELANPRESS_GUIDANCE_DOWN_RIGHT,
+  ELANPRESS_GUIDANCE_DOWN,
+  ELANPRESS_GUIDANCE_DOWN_LEFT,
+  ELANPRESS_GUIDANCE_LEFT,
+  ELANPRESS_GUIDANCE_UP_LEFT,
+  ELANPRESS_GUIDANCE_COMPLETE,
+} ElanpressGuidance;
+
+typedef struct ElanpressEnrollSession ElanpressEnrollSession;
+
+typedef struct ElanpressTemplate ElanpressTemplate;
+
 /**
  * Summary statistics of a frame relative to a clear background frame.
  */
@@ -46,6 +72,36 @@ typedef struct TouchStats {
    */
   bool has_touch;
 } TouchStats;
+
+typedef struct ElanpressEnrollReport {
+  enum ElanpressEnrollOutcome outcome;
+  uint32_t accepted_patches;
+  uint32_t target_patches;
+  float match_score;
+  float novel_ratio;
+  float contact_fraction;
+  float quality_clarity;
+  float canvas_x;
+  float canvas_y;
+  float canvas_angle_deg;
+  enum ElanpressGuidance next_guidance;
+  float sector_fill[9];
+  uint32_t grid_width;
+  uint32_t grid_height;
+} ElanpressEnrollReport;
+
+typedef struct ElanpressVerifyReport {
+  bool matched;
+  bool quality_ok;
+  float score;
+  int32_t best_patch_index;
+  uint32_t consistent_neighbors;
+  uint32_t overlap_pixels;
+  float contact_fraction;
+  float canvas_x;
+  float canvas_y;
+  float canvas_angle_deg;
+} ElanpressVerifyReport;
 
 #ifdef __cplusplus
 extern "C" {
@@ -96,6 +152,91 @@ enum ElanpressStatus elanpress_core_frame_diff(const uint16_t *a,
                                                const uint16_t *b,
                                                uintptr_t len,
                                                float *out_mean_abs_diff);
+
+/**
+ * Only supported dimensions are 150x52; target 1..20. Returns NULL on error.
+ */
+struct ElanpressEnrollSession *elanpress_enroll_new(uint32_t width,
+                                                    uint32_t height,
+                                                    uint32_t target_patches);
+
+/**
+ * Feed row-major raw frames. Optional grid needs >=80*48 bytes; NULL ignores cap.
+ * Invalid input/capacity does not consume a press. Completed sessions are immutable.
+ * # Safety
+ * Session is a live exclusive handle. Frames have count*7800 u16, timestamps
+ * count u32, optional background 7800 u16. Outputs are writable and do not alias
+ * each other or any inputs/handle. All pointers must be aligned and valid.
+ */
+enum ElanpressStatus elanpress_enroll_feed_frames(struct ElanpressEnrollSession *session,
+                                                  const uint16_t *frames_concat_u16,
+                                                  const uint32_t *timestamps_ms,
+                                                  uintptr_t frame_count,
+                                                  const uint16_t *background_u16_or_null,
+                                                  struct ElanpressEnrollReport *out_report,
+                                                  uint8_t *out_grid_or_null,
+                                                  uintptr_t grid_cap);
+
+/**
+ * Export any nonempty connected session (including partial enrollment).
+ * # Safety
+ * Session is live. Writable, nonaliasing out_buf_ptr/out_len receive ownership
+ * of a Rust buffer, to be freed ONLY with elanpress_buffer_free(ptr,len).
+ */
+enum ElanpressStatus elanpress_enroll_export_template(const struct ElanpressEnrollSession *session,
+                                                      uint8_t **out_buf_ptr,
+                                                      uintptr_t *out_len);
+
+/**
+ * Decode and precompute all patch FFTs once. Error clears output to NULL.
+ * # Safety
+ * Data is readable for len bytes; out_template is writable, aligned and does
+ * not alias data. Caller owns returned handle; free exactly once.
+ */
+enum ElanpressStatus elanpress_template_from_bytes(const uint8_t *data,
+                                                   uintptr_t len,
+                                                   struct ElanpressTemplate **out_template);
+
+/**
+ * # Safety
+ * Template is NULL or a live handle returned by from_bytes.
+ */
+uint32_t elanpress_template_patch_count(const struct ElanpressTemplate *template_);
+
+/**
+ * Raw-sequence verification. Strict score >0.70; neighbors never boost score.
+ * # Safety
+ * Template is live; same frame/background/timestamp contracts as enrollment.
+ * Report is writable, aligned and does not alias inputs or handle.
+ */
+enum ElanpressStatus elanpress_template_verify_frames(const struct ElanpressTemplate *template_,
+                                                      const uint16_t *frames_concat_u16,
+                                                      const uint32_t *timestamps_ms,
+                                                      uintptr_t frame_count,
+                                                      const uint16_t *background_u16_or_null,
+                                                      uint32_t workers,
+                                                      struct ElanpressVerifyReport *out_report);
+
+/**
+ * NULL is allowed.
+ * # Safety
+ * Handle must originate from enroll_new and be freed exactly once, with no users.
+ */
+void elanpress_enroll_free(struct ElanpressEnrollSession *session);
+
+/**
+ * NULL is allowed.
+ * # Safety
+ * Handle must originate from template_from_bytes and be freed exactly once.
+ */
+void elanpress_template_free(struct ElanpressTemplate *template_);
+
+/**
+ * NULL is allowed; no C free/realloc may be used on exported buffers.
+ * # Safety
+ * Exact pointer AND length returned by export_template, freed exactly once.
+ */
+void elanpress_buffer_free(uint8_t *ptr, uintptr_t len);
 
 #ifdef __cplusplus
 }  // extern "C"

@@ -10,7 +10,8 @@ style = "both"
 parse_deps = false
 
 [export]
-item_types = ["constants", "enums", "structs", "functions"]
+item_types = ["constants", "enums", "structs", "opaque", "functions"]
+exclude = ["MAX_TEMPLATE_BYTES", "GRID_W", "GRID_H", "CELL_PX", "VERIFY_THRESHOLD"]
 
 [enum]
 prefix_with_name = true

@@ -214,6 +214,54 @@ fn percentile(v: &[f32], q: usize) -> f32 {
     a[(a.len() - 1) * q / 100]
 }
 
+/// Codec-canonical geometry. Quantization is idempotent; original floating
+/// point evidence is retained separately by the matcher.
+pub(crate) fn canonical_ridges(pixels: &[f32]) -> Vec<f32> {
+    pixels
+        .iter()
+        .map(|v| ((v / 3.).clamp(-1., 1.) * 127.).round() * (3. / 127.))
+        .collect()
+}
+
+/// Doubled-angle structure tensor from a normalized field, excluding missing
+/// contact gradients. Used identically for live and deserialized geometry.
+pub(crate) fn normalized_orientation(
+    pixels: &[f32],
+    mask: &[bool],
+    w: usize,
+    h: usize,
+) -> Vec<[f32; 2]> {
+    let mut xx = vec![0.; pixels.len()];
+    let mut yy = xx.clone();
+    let mut xy = xx.clone();
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            let i = y * w + x;
+            if [i - 1, i + 1, i - w, i + w].iter().all(|&j| mask[j]) {
+                let gx = (pixels[i + 1] - pixels[i - 1]) * 0.5;
+                let gy = (pixels[i + w] - pixels[i - w]) * 0.5;
+                xx[i] = gx * gx;
+                yy[i] = gy * gy;
+                xy[i] = gx * gy;
+            }
+        }
+    }
+    let xx = gaussian(&xx, w, h, 3.);
+    let yy = gaussian(&yy, w, h, 3.);
+    let xy = gaussian(&xy, w, h, 3.);
+    (0..pixels.len())
+        .map(|i| {
+            if !mask[i] {
+                return [0.; 2];
+            }
+            let a = xx[i] - yy[i];
+            let b = 2. * xy[i];
+            let n = a.hypot(b).max(1e-6);
+            [a / n, b / n]
+        })
+        .collect()
+}
+
 pub fn extract(
     raw: &[f32],
     background: &[u16],

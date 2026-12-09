@@ -3,6 +3,7 @@ use elanpress_core::dataset::{PressRecord, read_press_file};
 use std::{error::Error, path::Path};
 mod diagnostics;
 mod eval;
+mod mosaic_eval;
 
 type Sessions = Vec<(String, Vec<PressRecord>)>;
 fn load(root: &Path) -> Result<Sessions, Box<dyn Error>> {
@@ -147,8 +148,8 @@ fn diagnose(sessions: &Sessions) {
 }
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().collect();
-    if args.len() != 3 || !["diagnose", "eval"].contains(&args[1].as_str()) {
-        return Err("usage: elanpress-bench <diagnose|eval> DATASET".into());
+    if args.len() != 3 || !["diagnose", "eval", "mosaic-eval"].contains(&args[1].as_str()) {
+        return Err("usage: elanpress-bench <diagnose|eval|mosaic-eval> DATASET".into());
     }
     let sessions = load(Path::new(&args[2]))?;
     if sessions.is_empty()
@@ -164,6 +165,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             diagnose(&sessions);
             diagnostics::extra(&sessions);
         }
+        "mosaic-eval" => mosaic_eval::run(&sessions)?,
         _ => eval::run(&sessions)?,
     }
     Ok(())
