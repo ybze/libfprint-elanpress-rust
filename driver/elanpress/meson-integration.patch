@@ -1,0 +1,43 @@
+diff --git a/meson_options.txt b/meson_options.txt
+--- a/meson_options.txt
++++ b/meson_options.txt
+@@ -1,3 +1,7 @@
++option('elanpress_core_root',
++       description: 'Root of the offline-built Rust elanpress-core workspace (C ABI v2)',
++       type: 'string',
++       value: '')
+ option('drivers',
+        description: 'Drivers to integrate, "default" selects the default set, "all" selects all drivers',
+        type: 'string',
+diff --git a/libfprint/meson.build b/libfprint/meson.build
+--- a/libfprint/meson.build
++++ b/libfprint/meson.build
+@@ -132,7 +132,7 @@ driver_sources = {
+     'elan' :
+         [ 'drivers/elan.c' ],
+     'elanpress' :
+-        [ 'drivers/elanpress.c', 'drivers/elanpress-match.c', 'drivers/elanpress-sift.c' ],
++        [ 'drivers/elanpress.c' ],
+     'elanmoc' :
+         [ 'drivers/elanmoc/elanmoc.c' ],
+     'elanspi' :
+@@ -245,3 +245,19 @@ deps = [
++if 'elanpress' in drivers
++    core_root = get_option('elanpress_core_root')
++    if core_root == ''
++        error('elanpress requires -Delanpress_core_root=<Rust workspace>')
++    endif
++    deps += declare_dependency(
++        include_directories: include_directories(core_root / 'crates/elanpress-core/include'),
++        dependencies: [
++            cc.find_library('elanpress_core', dirs: [core_root / 'target/release'], static: true),
++            dependency('threads'),
++            cc.find_library('dl'),
++        ],
++    )
++    drivers_cflags += ['-Wall', '-Wextra', '-Werror']
++endif
++
+ # These are empty and only exist so that the include directories are created
+ # in the build tree. This silences a build time warning.
+ subdir('nbis/include')
