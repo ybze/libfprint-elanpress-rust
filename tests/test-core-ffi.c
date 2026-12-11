@@ -39,6 +39,10 @@ mosaic_flow (void)
   assert (elanpress_enroll_new (149, 52, 2) == NULL);
   assert (elanpress_enroll_new (150, 52, 0) == NULL);
   assert (elanpress_enroll_new (150, 52, 33) == NULL);
+  assert (elanpress_enroll_new (150, 52, 21) == NULL);
+  ElanpressEnrollSession *max_target = elanpress_enroll_new (150, 52, 20);
+  assert (max_target);
+  elanpress_enroll_free (max_target);
   ElanpressEnrollSession *session = elanpress_enroll_new (150, 52, 2);
   assert (session);
   ElanpressEnrollReport report = {0};
@@ -58,7 +62,7 @@ mosaic_flow (void)
   assert (report.accepted_patches == 1 && report.target_patches == 2);
   assert (report.canvas_x == 0 && report.canvas_y == 0 && report.canvas_angle_deg == 0);
   assert (report.grid_width == 80 && report.grid_height == 48);
-  assert (report.next_guidance != ELANPRESS_GUIDANCE_CENTER);
+  assert (report.next_guidance == ELANPRESS_GUIDANCE_CENTER);
   unsigned covered = 0;
   for (size_t i = 0; i < sizeof grid; i++) covered += grid[i] != 0;
   assert (covered > 300);
@@ -68,9 +72,11 @@ mosaic_flow (void)
   assert (elanpress_enroll_feed_frames (session, frames, times, NFRAMES, NULL, &report, NULL, 0) == ELANPRESS_STATUS_OK);
   assert (report.outcome == ELANPRESS_ENROLL_OUTCOME_RETRY_NEED_OVERLAP && report.match_score <= 0.70f);
   assert (report.accepted_patches == 1);
+  assert (report.canvas_x == 0 && report.canvas_y == 0 && report.canvas_angle_deg == 0);
   memset (frames, 0, sizeof frames);
   assert (elanpress_enroll_feed_frames (session, frames, times, NFRAMES, NULL, &report, NULL, 0) == ELANPRESS_STATUS_OK);
   assert (report.outcome == ELANPRESS_ENROLL_OUTCOME_RETRY_QUALITY);
+  assert (report.canvas_x == 0 && report.canvas_y == 0 && report.canvas_angle_deg == 0);
   ridges (3, 2, 9, 0, 0);
   assert (elanpress_enroll_feed_frames (session, frames, times, NFRAMES, NULL, &report, grid, sizeof grid) == ELANPRESS_STATUS_OK);
   assert (report.outcome == ELANPRESS_ENROLL_OUTCOME_COMPLETED);

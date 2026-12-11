@@ -38,6 +38,9 @@ typedef enum ElanpressEnrollOutcome {
   ELANPRESS_ENROLL_OUTCOME_RETRY_MOVE_FINGER,
 } ElanpressEnrollOutcome;
 
+/**
+ * Target uncovered zone on the finger map, not a physical slide direction.
+ */
 typedef enum ElanpressGuidance {
   ELANPRESS_GUIDANCE_CENTER,
   ELANPRESS_GUIDANCE_UP,
@@ -81,6 +84,9 @@ typedef struct ElanpressEnrollReport {
   float novel_ratio;
   float contact_fraction;
   float quality_clarity;
+  /**
+   * Last accepted scan pose; retries never expose a failed match pose.
+   */
   float canvas_x;
   float canvas_y;
   float canvas_angle_deg;

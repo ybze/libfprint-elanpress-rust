@@ -113,6 +113,7 @@ pub unsafe extern "C" fn elanpress_core_frame_diff(
 
 // M3 ABI additions. Handles are opaque, exclusively owned, and not thread-safe.
 use crate::dataset::{PressMetadata, PressRecord, TimedFrame};
+/// Target uncovered zone on the finger map, not a physical slide direction.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ElanpressGuidance {
@@ -185,6 +186,7 @@ pub struct ElanpressEnrollReport {
     pub novel_ratio: f32,
     pub contact_fraction: f32,
     pub quality_clarity: f32,
+    /// Last accepted scan pose; retries never expose a failed match pose.
     pub canvas_x: f32,
     pub canvas_y: f32,
     pub canvas_angle_deg: f32,
@@ -334,9 +336,9 @@ pub unsafe extern "C" fn elanpress_enroll_feed_frames(
             novel_ratio: step.novel_ratio,
             contact_fraction: step.contact_fraction,
             quality_clarity: step.quality_clarity,
-            canvas_x: step.pose.x,
-            canvas_y: step.pose.y,
-            canvas_angle_deg: step.pose.angle_deg,
+            canvas_x: step.coverage.last_pose.x,
+            canvas_y: step.coverage.last_pose.y,
+            canvas_angle_deg: step.coverage.last_pose.angle_deg,
             next_guidance: step.coverage.next_guidance.into(),
             sector_fill: step.coverage.sector_fill,
             grid_width: GRID_W as u32,

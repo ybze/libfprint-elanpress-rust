@@ -54,18 +54,26 @@ check_guidance (void)
                            "down", "down-left", "left", "up-left"};
   for (guint i = 0; i < G_N_ELEMENTS (tokens); i++)
     {
-      g_autofree gchar *message = elanpress_retry_message (ELANPRESS_ENROLL_OUTCOME_RETRY_MOVE_FINGER, i);
-      g_autofree gchar *tag = g_strdup_printf ("[guidance=%s]", tokens[i]);
+      ElanpressEnrollReport report = { .outcome = ELANPRESS_ENROLL_OUTCOME_RETRY_MOVE_FINGER,
+                                      .next_guidance = i };
+      g_autofree gchar *message = elanpress_retry_message (&report);
+      g_autofree gchar *tag = g_strdup_printf ("[guidance=%s reason=duplicate]", tokens[i]);
       g_assert_cmpstr (elanpress_guidance_token (i), ==, tokens[i]);
       g_assert_true (g_str_has_suffix (message, tag));
-      g_assert_true (g_str_has_prefix (message, "Move finger slightly "));
+      g_assert_true (g_str_has_prefix (message, "Same area already scanned"));
     }
   g_assert_cmpstr (elanpress_guidance_token (ELANPRESS_GUIDANCE_COMPLETE), ==, "center");
   g_assert_cmpstr (elanpress_guidance_token ((ElanpressGuidance) -1), ==, "center");
-  g_autofree gchar *quality = elanpress_retry_message (ELANPRESS_ENROLL_OUTCOME_RETRY_QUALITY, ELANPRESS_GUIDANCE_UP);
-  g_autofree gchar *overlap = elanpress_retry_message (ELANPRESS_ENROLL_OUTCOME_RETRY_NEED_OVERLAP, ELANPRESS_GUIDANCE_DOWN);
-  g_assert_cmpstr (quality, ==, "Press firmer to cover more of the sensor [guidance=center]");
-  g_assert_cmpstr (overlap, ==, "Move finger slightly closer to the scanned area [guidance=center]");
+  ElanpressEnrollReport report = { .outcome = ELANPRESS_ENROLL_OUTCOME_RETRY_QUALITY,
+                                  .next_guidance = ELANPRESS_GUIDANCE_UP, .contact_fraction = 0.27f };
+  g_autofree gchar *quality = elanpress_retry_message (&report);
+  g_assert_cmpstr (quality, ==, "Press firmer to cover more of the sensor [guidance=center reason=low-contact]");
+  report.contact_fraction = 0.28f;
+  g_autofree gchar *blurry = elanpress_retry_message (&report);
+  g_assert_cmpstr (blurry, ==, "Hold finger steady — scan was blurry [guidance=center reason=blurry]");
+  report.outcome = ELANPRESS_ENROLL_OUTCOME_RETRY_NEED_OVERLAP;
+  g_autofree gchar *overlap = elanpress_retry_message (&report);
+  g_assert_cmpstr (overlap, ==, "Too far from scanned area — press closer to the glowing zone [guidance=center reason=no-overlap]");
   g_assert_cmpuint (elanpress_grid_gray (0), ==, 0);
   g_assert_cmpuint (elanpress_grid_gray (1), ==, 112);
   g_assert_cmpuint (elanpress_grid_gray (3), ==, 208);
@@ -156,9 +164,10 @@ check_template_roundtrip (void)
   assert_invalid (g_variant_new_string ("wrong type"));
   assert_invalid (g_variant_new ("(qqqaay)", 1, 150, 52, NULL));
   g_autoptr(GVariant) bytes = g_variant_get_child_value (payload, 3);
-  assert_invalid (g_variant_new ("(qqq@ay)", 1, 150, 52, g_variant_ref (bytes)));
-  assert_invalid (g_variant_new ("(qqq@ay)", 2, 52, 150, g_variant_ref (bytes)));
-  assert_invalid (g_variant_new ("(qqq@ay)", 2, 150, 51, g_variant_ref (bytes)));
+  /* @ sinks floating variants, but refs an already-owned child itself. */
+  assert_invalid (g_variant_new ("(qqq@ay)", 1, 150, 52, bytes));
+  assert_invalid (g_variant_new ("(qqq@ay)", 2, 52, 150, bytes));
+  assert_invalid (g_variant_new ("(qqq@ay)", 2, 150, 51, bytes));
   gsize blob_len;
   const guint8 *original = g_variant_get_fixed_array (bytes, &blob_len, 1);
   g_autofree guint8 *corrupt = g_memdup2 (original, blob_len);

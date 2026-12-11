@@ -4,7 +4,7 @@
 #include "fprint.h"
 
 typedef enum {
-  GUI_PHASE_CONNECTING, GUI_PHASE_READY, GUI_PHASE_ENROLLING,
+  GUI_PHASE_CONNECTING, GUI_PHASE_PREPARING, GUI_PHASE_READY, GUI_PHASE_ENROLLING,
   GUI_PHASE_ENROLL_COMPLETE, GUI_PHASE_VERIFYING, GUI_PHASE_VERIFY_MATCH,
   GUI_PHASE_VERIFY_NO_MATCH, GUI_PHASE_ERROR
 } GuiPhase;
@@ -23,14 +23,18 @@ typedef struct {
   double sector_fill[9];
   gboolean has_last_pose;
   double last_x, last_y, last_angle_deg;
+  /* Target uncovered map zone, never a physical finger-slide command. */
   GuiGuidance next_guidance;
   char headline[128], detail[256];
   gboolean last_verify_matched;
   uint32_t retry_count;
   gboolean retry_active;
+  gboolean retry_border, preparing_verify;
+  gint64 feedback_us; /* Completed press pulse; no GTK dependency. */
 } GuiState;
 
 void gui_state_init (GuiState *s, const char *finger_name, uint32_t target_stages);
+void gui_state_begin_prepare (GuiState *s, gboolean verifying);
 void gui_state_apply_progress_print (GuiState *s, int completed_stages, FpPrint *print);
 void gui_state_apply_retry_message (GuiState *s, const char *raw_message);
 void gui_state_apply_finger_status (GuiState *s, FpFingerStatusFlags status);

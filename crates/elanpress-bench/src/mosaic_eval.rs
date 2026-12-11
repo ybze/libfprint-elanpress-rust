@@ -138,7 +138,10 @@ pub fn run(sessions: &Sessions) -> Result<(), Box<dyn Error>> {
         "FIDELITY max_abs_score_delta={max_delta:.9} identical_decisions={decisions_identical} false_accepts={fidelity_fa}/40 fidelity_under_0.005={}",
         max_delta < 0.005
     )?;
-    let mut session = EnrollmentSession::new(EnrollmentConfig::default())?;
+    let config = EnrollmentConfig::default();
+    let target = config.target_patches;
+    let mut session = EnrollmentSession::new(config)?;
+    let mut retries = [0usize; 3];
     let mut injected_rejected = false;
     for (i, image) in images[..15].iter().enumerate() {
         if i == 5 {
@@ -153,6 +156,12 @@ pub fn run(sessions: &Sessions) -> Result<(), Box<dyn Error>> {
             )?;
         }
         let step = session.feed_press(image);
+        match step.outcome {
+            EnrollOutcome::RetryQuality => retries[0] += 1,
+            EnrollOutcome::RetryNeedOverlap => retries[1] += 1,
+            EnrollOutcome::RetryMoveFinger => retries[2] += 1,
+            _ => {}
+        }
         writeln!(
             report,
             "ENROLL A{} {:?} accepted={} score={:.9} novelty={:.6} pose=({:.3},{:.3},{:.3}) coverage_cells={} progress={:.6} sectors={:?} guidance={:?}",
@@ -179,9 +188,12 @@ pub fn run(sessions: &Sessions) -> Result<(), Box<dyn Error>> {
     let decode_ms = start.elapsed().as_secs_f64() * 1000.;
     writeln!(
         report,
-        "MOSAIC accepted={}/15 completed={} bytes={} construct_serialize_ms={encode_ms:.3} deserialize_precompute_ms={decode_ms:.3}",
+        "MOSAIC accepted={}/{target} from_A=15 retries_quality={} retries_overlap={} retries_duplicate={} completed={} bytes={} construct_serialize_ms={encode_ms:.3} deserialize_precompute_ms={decode_ms:.3}",
         stitched.patches().len(),
-        stitched.patches().len() >= 15,
+        retries[0],
+        retries[1],
+        retries[2],
+        stitched.patches().len() >= target,
         bytes.len()
     )?;
     let mut mosaic_fa = 0;

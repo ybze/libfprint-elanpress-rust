@@ -16,15 +16,16 @@ elanpress_guidance_token (ElanpressGuidance guidance)
 }
 
 static inline gchar *
-elanpress_retry_message (ElanpressEnrollOutcome outcome, ElanpressGuidance guidance)
+elanpress_retry_message (const ElanpressEnrollReport *report)
 {
-  if (outcome == ELANPRESS_ENROLL_OUTCOME_RETRY_QUALITY)
-    return g_strdup ("Press firmer to cover more of the sensor [guidance=center]");
-  if (outcome == ELANPRESS_ENROLL_OUTCOME_RETRY_NEED_OVERLAP)
-    return g_strdup ("Move finger slightly closer to the scanned area [guidance=center]");
-  return g_strdup_printf ("Move finger slightly %s to scan a new area [guidance=%s]",
-                          elanpress_guidance_token (guidance),
-                          elanpress_guidance_token (guidance));
+  if (report->outcome == ELANPRESS_ENROLL_OUTCOME_RETRY_QUALITY)
+    return g_strdup (report->contact_fraction < 0.28f ?
+                     "Press firmer to cover more of the sensor [guidance=center reason=low-contact]" :
+                     "Hold finger steady — scan was blurry [guidance=center reason=blurry]");
+  if (report->outcome == ELANPRESS_ENROLL_OUTCOME_RETRY_NEED_OVERLAP)
+    return g_strdup ("Too far from scanned area — press closer to the glowing zone [guidance=center reason=no-overlap]");
+  return g_strdup_printf ("Same area already scanned — lift fully, shift ~2mm or tilt slightly [guidance=%s reason=duplicate]",
+                          elanpress_guidance_token (report->next_guidance));
 }
 
 /* GVariant copies the Rust bytes; caller still frees them with buffer_free. */

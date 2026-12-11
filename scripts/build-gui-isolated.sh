@@ -40,14 +40,15 @@ for mode in plain sanitized; do
 done
 # Explicitly run without either display variable; output is SYNTHETIC ONLY.
 env -u DISPLAY -u WAYLAND_DISPLAY target/gui/elanpress-enroll-gui --demo-render target/gui/demo-preview.png
+env -u DISPLAY -u WAYLAND_DISPLAY target/gui/elanpress-enroll-gui --demo-render-retry target/gui/demo-retry-preview.png
 python3 - <<'PY'
 from pathlib import Path
 import struct
-p = Path('target/gui/demo-preview.png')
-b = p.read_bytes()
-assert len(b) > 1024 and b[:8] == b'\x89PNG\r\n\x1a\n'
-assert struct.unpack('>II', b[16:24]) == (640, 520)
-print(f'PASS: headless synthetic PNG {p} ({len(b)} bytes, 640x520)')
+for p in (Path('target/gui/demo-preview.png'), Path('target/gui/demo-retry-preview.png')):
+    b = p.read_bytes()
+    assert len(b) > 1024 and b[:8] == b'\x89PNG\r\n\x1a\n'
+    assert struct.unpack('>II', b[16:24]) == (640, 520)
+    print(f'PASS: headless synthetic PNG {p} ({len(b)} bytes, 640x520)')
 PY
 ldd target/gui/elanpress-enroll-gui > target/gui/ldd.txt
 resolved=$(awk '/libfprint-2.so/ {print $3}' target/gui/ldd.txt)

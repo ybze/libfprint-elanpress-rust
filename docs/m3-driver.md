@@ -32,7 +32,7 @@ replaces the old SIFT/matcher sources. Static linking includes math, threads, dl
 
 Verified inside the offline Nix shell:
 
-- Rust: **56 tests passed**, clippy `-D warnings` and formatting passed.
+- Rust: **57 tests passed**, clippy `-D warnings` and formatting passed.
 - Fresh isolated build passed; **zero warnings in `elanpress.c`**, compiled with
   `-Wall -Wextra -Werror`. One unchanged upstream NBIS warning remains in
   `nbis/mindtct/remove.c:1377` (`removed` set but unused).
@@ -48,8 +48,13 @@ Verified inside the offline Nix shell:
   USB submissions, real SSM/timers and Rust: dimensions/odd-index fix, firmware,
   calibration ordering/skip/100-poll stall/status/transport errors, all burst end
   rules, ten-clear-frame lift gating, malformed ADC frames, in-burst cancellation,
-  and progress-image ownership pass. An additional ASan/UBSan + leak-detection
-  run of this adapter test passed (upstream shared library/Rust uninstrumented).
+  and progress-image ownership pass. Both integration and adapter tests run
+  normally and under ASan/UBSan with
+  leak detection (upstream shared library/Rust uninstrumented). The adapter
+  asserts readiness only after active background capture, exact deduplicated
+  `NONE → NEEDED → NEEDED|PRESENT → PRESENT → NEEDED` lift transitions,
+  two-frame clean lifts, two-clear-frame flicker tolerance and 50-frame darker-only
+  idle background refresh. The integration fixture releases all GVariant refs.
 
 ## Protocol and ownership
 
@@ -64,22 +69,29 @@ Stalls/status or calibration-transfer errors warn and continue, never fail the
 press solely for calibration. Cancellation still aborts. Then `40 31` enables
 LED and `00 09` captures the active background. Preparation is reused across
 presses within an action; every frame is rotated by Rust and checked as 14-bit.
+**NEEDED is emitted only after active background capture**, never during prepare.
+Fifty consecutive idle clear frames whose means are strictly below the current
+background refresh it; touch/equal/brighter frames reset this counter.
 Zero background is supported: synthetic ~6000 ADC frames give **100% touch
 coverage** against zero using the unchanged 1200 delta / 12% coverage defaults.
 
 Touched frames and relative monotonic timestamps (first = 0) form one burst:
-5 ms extra polling, maximum 22 polls / 550 ms; two clear frames finish (fewer
-than three touched frames → TOO_SHORT); ≥12 frames, ≥300 ms and four consecutive
-steady touched frames (mean absolute diff ≤80) finish early. Only touched frames
+5 ms extra polling, maximum **28 polls / 700 ms**; **three** clear frames finish.
+Clean lifts with two touched frames and elapsed ≥120 ms are usable; ultra-brief
+presses retry TOO_SHORT. ≥10 frames, ≥260 ms and four consecutive steady touched
+frames (mean absolute diff ≤100) finish early. Only touched frames
 are fed to Rust. Ten consecutive clear frames gate the next press, including
-internal quality retries and subsequent actions. No low-score retry sampling.
+internal quality retries and subsequent actions. Capture reports NEEDED|PRESENT
+(HOLD STILL); the lift wait reports **PRESENT only**, then ten clear frames change
+it to **NEEDED** (PLACE FINGER). This guarantees a flag change and notification,
+not a repeated NEEDED that leaves the GUI stuck on LIFT. No low-score retry sampling.
 Verify/identify pre-decode every stored template before starting USB capture;
 identify chooses the highest-scoring **matched** candidate. Quality-only retries
 are internal (three extra presses); exhausted unusable input reports one retry
 error, then completes. libfprint's `result_reported` permits **one** match report
 per action, not one report per internal attempt.
 
-Enrollment requires Rust **Completed** at 15 accepted patches before storing
+Enrollment requires Rust **Completed** at **12** accepted patches before storing
 `(qqqay)` = `(2, 150, 52, EPTPL001 bytes)` as `FPI_PRINT_RAW`; v1 is not migrated.
 Exported bytes are copied into GVariant and freed only with the Rust buffer API.
 Progress accepts a floating `FpPrint` with an 80×48 grayscale coverage image
@@ -88,7 +100,11 @@ Progress accepts a floating `FpPrint` with an 80×48 grayscale coverage image
 9 sector fills. This revision's constructor is `fp_print_new` (there is no
 `fpi_print_new`). `fp_print_get_image()` and ordinary `fpi-data` property access
 work; retry progress passes **NULL print + retry error**, never both. Retry text
-ends in `[guidance=<token>]` for M3-3. Final templates and progress telemetry are
+ends in `[guidance=<token> reason=<reason>]` for M3-3 (legacy tags still parse).
+Quality distinguishes contact <0.28 (press firmer) from blur (hold steady); overlap
+asks for the glowing zone, duplicates suggest full lift + ~2mm shift or tilt,
+and ultra-short taps ask for ~0.5s. Tokens name map targets, not slide commands.
+Final templates and progress telemetry are
 distinct payloads. Session/template handles, bursts and backgrounds are freed
 on completion/cancel/close/finalize; pending transfers own their USB buffers and
 check cancellation before using cleared action resources.

@@ -22,7 +22,7 @@ struct _FpiDeviceElanPress
   guint16 frame_width, frame_height, fw_version;
   gboolean claimed, prepared, wait_for_finger_off, calib_busy;
   guint finger_off_frames, calib_attempts, num_frames, burst_polls;
-  guint clear_frames, steady_frames, match_retries, enroll_stage;
+  guint clear_frames, steady_frames, match_retries, enroll_stage, idle_clear_frames;
   gint64 t0_us;
   guint16 *background, *last_frame, *frames;
   guint32 *timestamps;
@@ -50,6 +50,7 @@ elanpress_cleanup (FpiDeviceElanPress *self)
   g_clear_pointer (&self->templates, g_ptr_array_unref);
   g_clear_pointer (&self->background, g_free);
   self->prepared = FALSE;
+  self->idle_clear_frames = 0;
 }
 
 static void
@@ -221,6 +222,22 @@ elanpress_decide (FpiSsm *ssm, FpDevice *dev)
       fpi_ssm_mark_failed (ssm, fpi_device_error_new (FP_DEVICE_ERROR_PROTO));
       return;
     }
+  /* Refresh only after 50 consecutive untouched, strictly darker frames.
+   * Never adapt the background to a finger or a brighter transient. */
+  if (!self->num_frames) {
+    guint64 sum = 0, bg_sum = 0;
+    for (guint i = 0; i < ELANPRESS_PIXELS; i++) {
+      sum += self->last_frame[i];
+      bg_sum += self->background[i];
+    }
+    if (!stats.has_touch && sum < bg_sum) {
+      if (++self->idle_clear_frames >= 50) {
+        memcpy (self->background, self->last_frame, ELANPRESS_PIXELS * sizeof (guint16));
+        self->idle_clear_frames = 0;
+      }
+    } else
+      self->idle_clear_frames = 0;
+  }
   if (self->wait_for_finger_off)
     {
       if (stats.has_touch)
@@ -250,7 +267,7 @@ elanpress_decide (FpiSsm *ssm, FpDevice *dev)
       if (self->num_frames > 0 && self->clear_frames == 0 &&
           elanpress_core_frame_diff (self->last_frame,
                                      self->frames + (self->num_frames - 1) * ELANPRESS_PIXELS,
-                                     ELANPRESS_PIXELS, &diff) == ELANPRESS_STATUS_OK && diff <= 80.0f)
+                                     ELANPRESS_PIXELS, &diff) == ELANPRESS_STATUS_OK && diff <= 100.0f)
         self->steady_frames++;
       else
         self->steady_frames = 1;
@@ -265,12 +282,13 @@ elanpress_decide (FpiSsm *ssm, FpDevice *dev)
       self->clear_frames++;
     }
   if (self->burst_polls >= ELANPRESS_BURST_MAX_FRAMES || elapsed_ms >= ELANPRESS_BURST_MAX_MS ||
-      self->clear_frames >= 2 ||
-      (self->num_frames >= 12 && elapsed_ms >= 300 && self->steady_frames >= 4))
+      self->clear_frames >= 3 ||
+      (self->num_frames >= 10 && elapsed_ms >= 260 && self->steady_frames >= 4))
     {
-      if (self->num_frames < 3)
+      if (elapsed_ms < 120 || self->num_frames < 2 ||
+          (self->num_frames == 2 && self->clear_frames < 3))
         fpi_ssm_mark_failed (ssm, fpi_device_retry_new_msg (FP_DEVICE_RETRY_TOO_SHORT,
-                                                          "Hold finger longer [guidance=center]"));
+                                                          "Too quick — press and hold steady for ~0.5s [guidance=center reason=too-short]"));
       else
         fpi_ssm_mark_completed (ssm);
       return;
@@ -324,8 +342,10 @@ capture_run_state (FpiSsm *ssm, FpDevice *dev)
       elanpress_read (ssm, dev, ELANPRESS_EP_IMG_IN, ELANPRESS_PIXELS * 2, elanpress_frame_cb);
       break;
     case CAP_POLL_REQUEST:
-      if (!self->num_frames && !self->wait_for_finger_off)
-        fpi_device_report_finger_status (dev, FP_FINGER_STATUS_NEEDED);
+      /* This state is reached only after CAP_BG_READ has completed. */
+      if (self->prepared && !self->num_frames)
+        fpi_device_report_finger_status (dev, self->wait_for_finger_off ?
+                                         FP_FINGER_STATUS_PRESENT : FP_FINGER_STATUS_NEEDED);
       elanpress_send_cmd (ssm, dev, cmd_image, fpi_ssm_usb_transfer_cb);
       break;
     case CAP_POLL_READ:
@@ -381,15 +401,21 @@ elanpress_progress_print (FpDevice *dev, const ElanpressEnrollReport *report, co
 }
 
 static void
+elanpress_wait_for_lift (FpiDeviceElanPress *self)
+{
+  self->wait_for_finger_off = TRUE;
+  self->finger_off_frames = 0;
+  fpi_device_report_finger_status (FP_DEVICE (self), FP_FINGER_STATUS_PRESENT);
+}
+
+static void
 elanpress_enroll_touch_done (FpiSsm *ssm, FpDevice *dev, GError *error)
 {
   FpiDeviceElanPress *self = FPI_DEVICE_ELANPRESS (dev);
   ElanpressEnrollReport report = {0};
   guint8 grid[ELANPRESS_GRID_SIZE];
   (void) ssm;
-  self->wait_for_finger_off = TRUE;
-  self->finger_off_frames = 0;
-  fpi_device_report_finger_status (dev, FP_FINGER_STATUS_NEEDED);
+  elanpress_wait_for_lift (self);
   if (error)
     {
       if (error->domain != FP_DEVICE_RETRY)
@@ -439,7 +465,7 @@ elanpress_enroll_touch_done (FpiSsm *ssm, FpDevice *dev, GError *error)
     }
   else
     {
-      g_autofree gchar *message = elanpress_retry_message (report.outcome, report.next_guidance);
+      g_autofree gchar *message = elanpress_retry_message (&report);
       FpDeviceRetry retry = report.outcome == ELANPRESS_ENROLL_OUTCOME_RETRY_MOVE_FINGER ?
         FP_DEVICE_RETRY_REMOVE_FINGER : FP_DEVICE_RETRY_CENTER_FINGER;
       fpi_device_enroll_progress (dev, report.accepted_patches, NULL,
@@ -474,9 +500,7 @@ elanpress_match_touch_done (FpiSsm *ssm, FpDevice *dev, GError *error)
   float best_score = -1;
   gint best_index = -1;
   (void) ssm;
-  self->wait_for_finger_off = TRUE;
-  self->finger_off_frames = 0;
-  fpi_device_report_finger_status (dev, FP_FINGER_STATUS_NEEDED);
+  elanpress_wait_for_lift (self);
   if (error && error->domain != FP_DEVICE_RETRY)
     {
       elanpress_finish (dev, NULL, error);

@@ -20,7 +20,8 @@ static gint64 mock_time (void);
 #include "elanpress.c"
 
 enum scenario { STEADY, MAX_FRAMES, MAX_TIME, SHORT_LIFT, EARLY_LIFT, CAL_STALL,
-                CAL_ERROR, CAL_BAD_STATUS, BAD_FRAME, CANCELLED, ZERO_DELTA, OLD_FW };
+                CAL_ERROR, CAL_BAD_STATUS, BAD_FRAME, CANCELLED, ZERO_DELTA, OLD_FW,
+                TWO_FRAME_LIFT, CLEAR_FLICKER, REFRESH, NO_REFRESH };
 static enum scenario scenario;
 static gint64 clock_us;
 static guint polls, off_polls, cal_polls, commands, led_commands;
@@ -30,6 +31,9 @@ static guint8 sensor_width, sensor_height;
 static GError *capture_error;
 static GCancellable *cancellable;
 
+static FpFingerStatusFlags statuses[16];
+static guint n_statuses, cycle_completions;
+static gboolean test_cycle;
 static gint64
 mock_time (void)
 {
@@ -53,7 +57,13 @@ mock_cancellable (FpDevice *dev)
 static void
 mock_finger_status (FpDevice *dev, FpFingerStatusFlags status)
 {
-  (void) dev;
+  FpiDeviceElanPress *self = FPI_DEVICE_ELANPRESS (dev);
+  if (status & FP_FINGER_STATUS_NEEDED)
+    g_assert_true (self->prepared); /* Not before CAP_BG_READ! */
+  if (!n_statuses || statuses[n_statuses - 1] != status) {
+    g_assert_cmpuint (n_statuses, <, G_N_ELEMENTS (statuses));
+    statuses[n_statuses++] = status;
+  }
   if (status & FP_FINGER_STATUS_PRESENT)
     saw_present = TRUE;
 }
@@ -135,10 +145,11 @@ mock_submit (FpiUsbTransfer *t, guint timeout, GCancellable *cancel,
     {
       g_assert_cmpuint (t->endpoint, ==, ELANPRESS_EP_IMG_IN);
       g_assert_cmpint (t->length, ==, ELANPRESS_PIXELS * 2);
-      guint16 value = state == CAP_PRE_READ ? 1000 : 0;
+      guint16 value = state == CAP_PRE_READ ? 1000 :
+        (scenario == REFRESH || scenario == NO_REFRESH ? 500 : 0);
       if (state == CAP_POLL_READ)
         {
-          clock_us += scenario == MAX_TIME ? 60000 : 25000;
+          clock_us += scenario == MAX_TIME || scenario == TWO_FRAME_LIFT ? 60000 : 25000;
           if (self->wait_for_finger_off)
             {
               /* First two polls are still touched; then exactly ten clear. */
@@ -150,8 +161,19 @@ mock_submit (FpiUsbTransfer *t, guint timeout, GCancellable *cancel,
               value = 6000;
               if (scenario == MAX_FRAMES || scenario == MAX_TIME)
                 value += (polls % 2) * 200;
-              if ((scenario == SHORT_LIFT && polls > 2) || (scenario == EARLY_LIFT && polls > 5))
+              if ((scenario == SHORT_LIFT && polls > 2) || (scenario == EARLY_LIFT && polls > 5) ||
+                  (scenario == TWO_FRAME_LIFT && polls > 2))
                 value = 0;
+              if (scenario == CLEAR_FLICKER && (polls == 5 || polls == 6))
+                value = 0; /* Two clear frames must NOT end a burst. */
+              if (scenario == REFRESH || scenario == NO_REFRESH) {
+                if (polls <= 50) {
+                  g_assert_cmpuint (self->background[0], ==, 500);
+                  value = scenario == REFRESH ? 400 : 500;
+                } else {
+                  g_assert_cmpuint (self->background[0], ==, scenario == REFRESH ? 400 : 500);
+                }
+              }
               if (scenario == BAD_FRAME)
                 value = 0x4000;
             }
@@ -170,7 +192,13 @@ static void
 capture_done (FpiSsm *ssm, FpDevice *dev, GError *error)
 {
   (void) ssm;
-  (void) dev;
+  if (test_cycle && ++cycle_completions == 1) {
+    g_assert_no_error (error);
+    /* The same production transition used by enroll AND verify callbacks. */
+    elanpress_wait_for_lift (FPI_DEVICE_ELANPRESS (dev));
+    elanpress_capture_touch (FPI_DEVICE_ELANPRESS (dev), capture_done);
+    return;
+  }
   finished = TRUE;
   capture_error = error;
 }
@@ -184,6 +212,9 @@ run_capture (enum scenario which, gboolean wait_for_lift)
   polls = off_polls = cal_polls = commands = led_commands = 0;
   cancelled = finished = saw_present = FALSE;
   capture_error = NULL;
+  n_statuses = 1;
+  statuses[0] = FP_FINGER_STATUS_NONE;
+  cycle_completions = 0;
   self->frame_width = 150;
   self->frame_height = 52;
   self->fw_version = which == OLD_FW ? 0x0137 : 0x0187;
@@ -223,25 +254,27 @@ run_capture (enum scenario which, gboolean wait_for_lift)
       g_assert_true (saw_present);
       g_assert_cmpuint (self->timestamps[0], ==, 0);
       if (which == MAX_FRAMES)
-        g_assert_cmpuint (self->num_frames, ==, 22);
+        g_assert_cmpuint (self->num_frames, ==, 28);
       else if (which == MAX_TIME)
         {
-          g_assert_cmpuint (self->num_frames, ==, 11);
-          g_assert_cmpuint (self->timestamps[10], >=, 550);
+          g_assert_cmpuint (self->num_frames, ==, 13);
+          g_assert_cmpuint (self->timestamps[12], >=, 700);
         }
       else if (which == EARLY_LIFT)
         g_assert_cmpuint (self->num_frames, ==, 5);
+      else if (which == TWO_FRAME_LIFT)
+        g_assert_cmpuint (self->num_frames, ==, 2);
       else
         {
-          g_assert_cmpuint (self->num_frames, ==, 13);
-          g_assert_cmpuint (self->timestamps[12], ==, 300);
+          g_assert_cmpuint (self->num_frames, ==, which == CLEAR_FLICKER ? 10 : 12);
+          g_assert_cmpuint (self->timestamps[self->num_frames - 1], ==, 275);
         }
       if (wait_for_lift)
         g_assert_cmpuint (off_polls, ==, 12);
     }
   g_clear_error (&capture_error);
   /* finalize must free live enrollment/burst/background resources too. */
-  self->enroll_session = elanpress_enroll_new (150, 52, 15);
+  self->enroll_session = elanpress_enroll_new (150, 52, ELANPRESS_ENROLL_STAGES);
   self->templates = g_ptr_array_new_with_free_func (elanpress_template_destroy);
 }
 
@@ -283,12 +316,24 @@ main (int argc, char **argv)
   check_open_dimensions (150, 52, TRUE);
   check_open_dimensions (149, 51, TRUE);
   check_open_dimensions (150, 54, FALSE);
-  for (enum scenario i = STEADY; i <= OLD_FW; i++)
+  for (enum scenario i = STEADY; i <= NO_REFRESH; i++)
     run_capture (i, FALSE);
   run_capture (STEADY, TRUE);
+  test_cycle = TRUE;
+  run_capture (STEADY, FALSE);
+  test_cycle = FALSE;
+  const FpFingerStatusFlags expected[] = {
+    FP_FINGER_STATUS_NONE, FP_FINGER_STATUS_NEEDED,
+    FP_FINGER_STATUS_NEEDED | FP_FINGER_STATUS_PRESENT,
+    FP_FINGER_STATUS_PRESENT, FP_FINGER_STATUS_NEEDED,
+    FP_FINGER_STATUS_NEEDED | FP_FINGER_STATUS_PRESENT
+  };
+  g_assert_cmpuint (n_statuses, ==, G_N_ELEMENTS (expected));
+  g_assert_cmpmem (statuses, n_statuses * sizeof statuses[0], expected, sizeof expected);
+  g_assert_cmpuint (off_polls, ==, 12);
   g_autoptr(FpiDeviceElanPress) self = g_object_new (fpi_device_elanpress_get_type (), NULL);
   ElanpressEnrollReport report = { .outcome = ELANPRESS_ENROLL_OUTCOME_ACCEPTED,
-                                  .accepted_patches = 1, .target_patches = 15 };
+                                  .accepted_patches = 1, .target_patches = ELANPRESS_ENROLL_STAGES };
   guint8 grid[ELANPRESS_GRID_SIZE] = {0, 1, 4};
   FpPrint *progress = g_object_ref_sink (elanpress_progress_print (FP_DEVICE (self), &report, grid));
   FpImage *image = fp_print_get_image (progress);

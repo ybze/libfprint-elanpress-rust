@@ -16,15 +16,32 @@ gui_guidance_label (GuiGuidance guidance)
   return (guint) guidance < G_N_ELEMENTS (labels) ? labels[guidance] : labels[0];
 }
 
+static void
+enrollment_hint (GuiState *s)
+{
+  gboolean center = s->accepted_stages < 3;
+  g_strlcpy (s->headline, center ? "Place center of finger" : "Expand your fingerprint map", sizeof s->headline);
+  g_strlcpy (s->detail, center ? "Rest naturally and hold ~0.5s" :
+             "Lift fully, shift ~2mm or tilt slightly to expand the cyan map", sizeof s->detail);
+}
+
+void
+gui_state_begin_prepare (GuiState *s, gboolean verifying)
+{
+  s->phase = GUI_PHASE_PREPARING;
+  s->preparing_verify = verifying;
+  s->finger_prompt = GUI_FINGER_NONE;
+  g_strlcpy (s->headline, "Preparing sensor", sizeof s->headline);
+  g_strlcpy (s->detail, "Preparing sensor — keep finger off...", sizeof s->detail);
+}
+
 void
 gui_state_init (GuiState *s, const char *finger_name, uint32_t target_stages)
 {
   memset (s, 0, sizeof *s);
-  s->phase = GUI_PHASE_CONNECTING;
-  s->target_stages = target_stages ? target_stages : 15;
+  s->target_stages = target_stages ? target_stages : 12;
   g_strlcpy (s->finger_name, finger_name ? finger_name : "right-middle", sizeof s->finger_name);
-  g_strlcpy (s->headline, "Connecting to your sensor", sizeof s->headline);
-  g_strlcpy (s->detail, "Isolated session - nothing is sent to system authentication.", sizeof s->detail);
+  gui_state_begin_prepare (s, FALSE);
 }
 
 void
@@ -33,6 +50,8 @@ gui_state_apply_progress_print (GuiState *s, int completed_stages, FpPrint *prin
   g_autoptr(GVariant) data = NULL;
   s->phase = GUI_PHASE_ENROLLING;
   s->retry_active = FALSE;
+  s->retry_border = FALSE;
+  s->feedback_us = g_get_monotonic_time ();
   s->accepted_stages = MIN ((guint) MAX (0, completed_stages), s->target_stages);
   if (print) {
     FpImage *image = fp_print_get_image (print);
@@ -73,13 +92,9 @@ gui_state_apply_progress_print (GuiState *s, int completed_stages, FpPrint *prin
     }
   }
   s->finger_prompt = GUI_FINGER_LIFT;
-  g_snprintf (s->headline, sizeof s->headline, "Scan %u/%u accepted", s->accepted_stages, s->target_stages);
+  enrollment_hint (s);
   if (s->next_guidance == GUI_GUIDANCE_COMPLETE)
     g_strlcpy (s->detail, "Lift finger. Finishing and securely saving your print...", sizeof s->detail);
-  else if (s->next_guidance == GUI_GUIDANCE_CENTER)
-    g_strlcpy (s->detail, "Lift finger, then place the center of your finger on the sensor.", sizeof s->detail);
-  else
-    g_snprintf (s->detail, sizeof s->detail, "Lift finger, then move slightly %s.", gui_guidance_label (s->next_guidance));
 }
 
 void
@@ -91,7 +106,10 @@ gui_state_apply_retry_message (GuiState *s, const char *raw_message)
   if (tag) {
     char *end = strchr (tag, ']');
     if (end && end[1] == '\0') {
-      g_autofree char *token = g_strndup (tag + strlen ("[guidance="), end - tag - strlen ("[guidance="));
+      const char *token_end = tag + strlen ("[guidance=");
+      while (token_end < end && *token_end != ' ')
+        token_end++;
+      g_autofree char *token = g_strndup (tag + strlen ("[guidance="), token_end - tag - strlen ("[guidance="));
       for (guint i = 0; i < G_N_ELEMENTS (tokens); i++)
         if (g_str_equal (token, tokens[i]))
           s->next_guidance = i;
@@ -101,6 +119,8 @@ gui_state_apply_retry_message (GuiState *s, const char *raw_message)
   }
   s->retry_count++;
   s->retry_active = TRUE;
+  s->retry_border = TRUE;
+  s->feedback_us = g_get_monotonic_time ();
   s->finger_prompt = GUI_FINGER_LIFT;
   g_strlcpy (s->headline, "Try another press", sizeof s->headline);
   g_strlcpy (s->detail, *clean ? clean : "Lift finger, then press steadily again.", sizeof s->detail);
@@ -112,10 +132,23 @@ gui_state_apply_retry_message (GuiState *s, const char *raw_message)
 void
 gui_state_apply_finger_status (GuiState *s, FpFingerStatusFlags status)
 {
-  if (s->phase != GUI_PHASE_ENROLLING && s->phase != GUI_PHASE_VERIFYING && s->phase != GUI_PHASE_READY) {
+  if (s->phase == GUI_PHASE_PREPARING && (status & FP_FINGER_STATUS_NEEDED)) {
+    s->phase = s->preparing_verify ? GUI_PHASE_VERIFYING : GUI_PHASE_ENROLLING;
+    if (s->preparing_verify) {
+      g_strlcpy (s->headline, "Test your fingerprint", sizeof s->headline);
+      g_strlcpy (s->detail, "Rest naturally and hold ~0.5s. Isolated test only.", sizeof s->detail);
+    } else
+      enrollment_hint (s);
+  }
+  if (s->phase != GUI_PHASE_ENROLLING && s->phase != GUI_PHASE_VERIFYING &&
+      s->phase != GUI_PHASE_READY && s->phase != GUI_PHASE_PREPARING) {
     s->finger_prompt = GUI_FINGER_NONE;
     return;
   }
+  /* Clear only the transient border after lift. Keep the retry explanation
+   * and amber target until the NEXT completed press replaces them. */
+  if (status == FP_FINGER_STATUS_NEEDED)
+    s->retry_border = FALSE;
   if (status & FP_FINGER_STATUS_PRESENT)
     s->finger_prompt = (status & FP_FINGER_STATUS_NEEDED) ? GUI_FINGER_HOLD : GUI_FINGER_LIFT;
   else

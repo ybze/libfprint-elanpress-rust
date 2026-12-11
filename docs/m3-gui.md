@@ -2,7 +2,8 @@
 
 A C/GTK4 shell around the isolated M3-2 `elanpress` driver. No system installation,
 fprintd, PAM, login/lock-screen integration, network service or crates.io additions.
-The Rust core and its strictly **>0.70** matching threshold are unchanged.
+Verification and enrollment connectivity remain strictly **>0.70**; C ABI v2
+signatures and private template storage are unchanged.
 
 ## Build and preview (no hardware or display needed)
 
@@ -15,11 +16,13 @@ nix develop --offline -c ./scripts/build-gui-isolated.sh
 nix develop --offline -c target/gui/elanpress-enroll-gui --help
 nix develop --offline -c target/gui/elanpress-enroll-gui \
   --demo-render target/gui/demo-preview.png
+nix develop --offline -c target/gui/elanpress-enroll-gui \
+  --demo-render-retry target/gui/demo-retry-preview.png
 ```
 
 The shell includes GTK4, Cairo, Pango and desktop GSettings schemas for Wayland /
 Hyprland. `--demo-render` does **not** initialize GTK, construct an `FpContext`,
-enumerate devices or access USB. It renders synthetic 8/15 telemetry and an
+enumerate devices or access USB. It renders synthetic 8/12 telemetry and an
 80x48 coverage image through real `FpPrint`/`FpImage` objects. Its parent output
 directory must exist. Only these **synthetic** PNGs may live outside `private/`.
 
@@ -29,8 +32,8 @@ For an interactive simulation, manually run (not part of automated verification)
 ./scripts/run-enroll-gui.sh --demo-window
 ```
 
-This steps PLACE / SCANNING / LIFT through 15 synthetic stages, then enables a
-simulated Test Verify. It never constructs a device context or reads/writes
+This steps PREPARING / PLACE / HOLD STILL / LIFT through 12 synthetic stages, then
+enables a simulated Test Verify. It never constructs a device context or reads/writes
 print storage. The script skips even sysfs/ACL inspection for demo/help modes.
 
 ## Live enrollment and single-press test (manual, opt-in only)
@@ -45,14 +48,29 @@ print storage. The script skips even sysfs/ACL inspection for demo/help modes.
 ```
 
 All ten `left-*` / `right-*` thumb, index, middle, ring and little fingers are
-supported. Follow the highlighted direction: lift fully, move only slightly,
-then press steadily, preserving overlap. The nine zones show sector coverage;
+supported. Startup shows **Preparing sensor — keep finger off... / KEEP CLEAR**
+until the driver reports NEEDED after calibration, LED and active background.
+Then it immediately shows PLACE FINGER. During capture NEEDED|PRESENT means HOLD
+STILL, PRESENT alone means LIFT FINGER; ten clear frames return to PLACE.
+
+Scans 1–3 reinforce the center: **Place center of finger / Rest naturally and hold
+~0.5s**. Scans 4–12 expand coverage: fully lift, shift ~2mm or tilt slightly,
+keeping overlap. The glowing sector is an **uncovered map target, NOT a physical
+slide direction**; no inverted motion arrows are drawn. The nine zones show
+sector coverage;
 the heatmap is the actual 80x48 progress image. The rotated outline shows the
 last accepted **150x52** sensor footprint in the driver's centered 320x192 canvas
 (four canvas pixels per grid cell). Sector fill and accepted stage count are
-separate measures; coverage percentage is not a match score.
+separate measures; coverage percentage is not a match score. The full 80×48 grid
+uses 3 display px/cell (240×144); the 320×192 canvas and last accepted sensor
+outline share exactly 0.75 scale, without the decorative finger clipping them.
+Labels sit outside the target arc. Guidance is bright cyan on acceptance and
+**always visible in amber on retry**. A Retry #N badge and high-contrast status
+pill remain distinct. Every completed press pulses, accept or retry.
+Retry explanations remain readable through lift/PLACE/HOLD until the next press
+completes; only the transient amber border clears on PLACE.
 
-After 15 accepted stages and successful private storage, select **Test Verify**
+After **12** accepted stages and successful private storage, select **Test Verify**
 for a single-press match/no-match test in the same window. Repeat with Test Verify,
 or select **Re-enroll** to replace that finger only after successful enrollment.
 An unsuccessful re-enrollment leaves the old on-disk dictionary intact. Quality
@@ -117,18 +135,21 @@ instrumented; upstream libfprint and the Rust static library are not):
 
 1. Real FpPrint/FpImage telemetry, all sectors/pose/grid, malformed payloads.
 2. All nine retry tokens, stripped tags, missing/unknown/malformed/long messages.
-3. PLACE/HOLD/LIFT/NONE and terminal-phase finger statuses.
+3. PREPARING→ENROLLING/VERIFYING, PLACE/HOLD/LIFT/NONE, persistent retry text,
+   border reset, feedback timestamps and terminal-phase finger statuses.
 4. Root refusal (test-only wrapped `geteuid`), traversal/link/type/mode guards,
    atomic replacement, multi-entry dictionary and genuine synthetic Rust
    `EPTPL001` -> `FP3` roundtrip through the exact example-reader schema.
 5. Subprocess headless render with DISPLAY/WAYLAND_DISPLAY unset; PNG signature,
    nonempty data and 640x520 IHDR.
 
-The script also renders `target/gui/demo-preview.png` and checks `ldd` resolves
+The script renders both `target/gui/demo-preview.png` (accepted) and
+`target/gui/demo-retry-preview.png` (amber guidance + retry count), visually
+inspected without hardware, and checks `ldd` resolves
 libfprint to the local M3-2 library, not a system libfprint.
 
 Verified: online pinned Nix fetch then offline shell; GTK **4.24.1**, Cairo
-**1.18.6**; **56 Rust tests**, clippy `-D warnings`, `cargo fmt --check`; strict C
+**1.18.6**; **57 Rust tests**, clippy `-D warnings`, `cargo fmt --check`; strict C
 build and **5/5 tests in both runs**, with no sanitizer/leak findings; valid
 640x520 PNG and local libfprint linkage. `flake.lock` is unchanged. No physical
 USB access, interactive display, system auth changes, installation or commit was

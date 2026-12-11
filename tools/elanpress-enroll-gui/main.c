@@ -31,7 +31,7 @@ static void close_and_quit (App *a);
 static void
 redraw (App *a)
 {
-  gtk_widget_set_sensitive (a->verify_button, !a->stopping && !a->busy && (a->saved || a->demo_stage >= 15));
+  gtk_widget_set_sensitive (a->verify_button, !a->stopping && !a->busy && (a->saved || a->demo_stage >= 12));
   gtk_widget_set_sensitive (a->enroll_button, !a->stopping && !a->busy && (a->demo || (a->device && fp_device_is_open (a->device))));
   gtk_widget_queue_draw (a->canvas);
 }
@@ -220,9 +220,7 @@ start_action (App *a, gboolean verify)
       g_strlcpy (a->state.headline, "Place your finger (demo)", sizeof a->state.headline);
     } else {
       a->demo_stage = 0;
-      gui_state_init (&a->state, a->finger_name, 15);
-      a->state.phase = GUI_PHASE_ENROLLING;
-      a->state.finger_prompt = GUI_FINGER_PLACE;
+      gui_state_init (&a->state, a->finger_name, 12);
     }
     a->busy = TRUE;
     redraw (a);
@@ -244,9 +242,7 @@ start_action (App *a, gboolean verify)
       show_error (a, error->message);
       return;
     }
-    a->state.phase = GUI_PHASE_VERIFYING;
-    g_strlcpy (a->state.headline, "Test your fingerprint", sizeof a->state.headline);
-    g_strlcpy (a->state.detail, "Place your finger steadily for one press. This does not unlock anything.", sizeof a->state.detail);
+    gui_state_begin_prepare (&a->state, TRUE);
     a->busy = TRUE;
     fp_device_verify (a->device, a->saved, a->cancel, match_cb, a, NULL, verified_cb, a);
   } else {
@@ -258,14 +254,11 @@ start_action (App *a, gboolean verify)
     fp_print_set_username (print, g_get_user_name ());
     fp_print_set_description (print, a->finger_name);
     fp_print_set_enroll_date (print, &date);
-    gui_state_init (&a->state, a->finger_name, 15);
-    a->state.phase = GUI_PHASE_ENROLLING;
-    g_strlcpy (a->state.headline, "Let's start at the center", sizeof a->state.headline);
-    g_strlcpy (a->state.detail, "Place the center of your finger on the sensor and hold steady.", sizeof a->state.detail);
+    gui_state_init (&a->state, a->finger_name, 12);
     a->busy = TRUE;
     fp_device_enroll (a->device, print, a->cancel, progress_cb, a, NULL, enrolled_cb, a);
   }
-  a->state.finger_prompt = GUI_FINGER_PLACE;
+  /* The driver signals readiness only after active background capture. */
   redraw (a);
 }
 
@@ -331,14 +324,15 @@ tick_cb (gpointer user_data)
       g_strlcpy (a->state.detail, "Simulated match only - no sensor access or saved biometric data.", sizeof a->state.detail);
     } else if (a->state.phase != GUI_PHASE_VERIFYING) {
       guint cycle = a->ticks % 24;
-      if (cycle == 8)
+      if (cycle == 2 || cycle == 0)
+        gui_state_apply_finger_status (&a->state, FP_FINGER_STATUS_NEEDED);
+      else if (cycle == 8)
         gui_state_apply_finger_status (&a->state, FP_FINGER_STATUS_NEEDED | FP_FINGER_STATUS_PRESENT);
       else if (cycle == 16) {
         gui_demo_state (&a->state, a->finger_name, ++a->demo_stage);
-        if (a->demo_stage >= 15)
+        if (a->demo_stage >= 12)
           a->busy = FALSE;
-      } else if (cycle == 0)
-        gui_state_apply_finger_status (&a->state, FP_FINGER_STATUS_NEEDED);
+      }
     }
   }
   redraw (a);
@@ -411,6 +405,7 @@ activate_cb (GtkApplication *application, gpointer user_data)
     return;
   }
   g_signal_connect (a->device, "notify::finger-status", G_CALLBACK (finger_cb), a);
+  gui_state_begin_prepare (&a->state, a->verify_first);
   a->cancel = g_cancellable_new ();
   a->busy = TRUE;
   redraw (a);
@@ -420,14 +415,15 @@ activate_cb (GtkApplication *application, gpointer user_data)
 int
 main (int argc, char **argv)
 {
-  g_autofree char *finger_name = NULL, *storage = NULL, *demo_png = NULL;
+  g_autofree char *finger_name = NULL, *storage = NULL, *demo_png = NULL, *demo_retry_png = NULL;
   gboolean verify = FALSE, demo_window = FALSE;
   g_autoptr(GError) error = NULL;
   GOptionEntry options[] = {
     {"finger", 0, 0, G_OPTION_ARG_STRING, &finger_name, "Finger: left/right-thumb/index/middle/ring/little (default right-middle)", "NAME"},
     {"storage", 0, 0, G_OPTION_ARG_FILENAME, &storage, "Private variant dictionary (default private/gui-enroll/test-storage.variant)", "PATH"},
     {"verify", 0, 0, G_OPTION_ARG_NONE, &verify, "Test a saved print without system authentication", NULL},
-    {"demo-render", 0, 0, G_OPTION_ARG_FILENAME, &demo_png, "Render synthetic 8/15 PNG without GTK display or USB", "PNG_PATH"},
+    {"demo-render", 0, 0, G_OPTION_ARG_FILENAME, &demo_png, "Render synthetic 8/12 PNG without GTK display or USB", "PNG_PATH"},
+    {"demo-render-retry", 0, 0, G_OPTION_ARG_FILENAME, &demo_retry_png, "Render synthetic retry PNG without GTK display or USB", "PNG_PATH"},
     {"demo-window", 0, 0, G_OPTION_ARG_NONE, &demo_window, "Simulated enrollment window; no USB or storage access", NULL},
     {NULL, 0, 0, 0, NULL, NULL, NULL}
   };
@@ -437,8 +433,9 @@ main (int argc, char **argv)
     g_printerr ("%s\n", error->message);
     return 2;
   }
-  if (argc != 1 || (demo_png && demo_window) || (verify && (demo_png || demo_window))) {
-    g_printerr ("Choose enrollment, --verify, --demo-render PNG, or --demo-window. See --help.\n");
+  if (argc != 1 || ((!!demo_png + !!demo_retry_png + !!demo_window) > 1) ||
+      (verify && (demo_png || demo_retry_png || demo_window))) {
+    g_printerr ("Choose enrollment, --verify, --demo-render PNG, --demo-render-retry PNG, or --demo-window. See --help.\n");
     return 2;
   }
   if (geteuid () == 0) {
@@ -464,10 +461,15 @@ main (int argc, char **argv)
   }
   App a = {.storage = storage, .finger_name = finger_name, .finger = finger,
            .demo = demo_window, .verify_first = verify};
-  gui_state_init (&a.state, finger_name, 15);
-  if (demo_png) {
+  gui_state_init (&a.state, finger_name, 12);
+  if (demo_png || demo_retry_png) {
     gui_demo_state (&a.state, finger_name, 8);
-    cairo_status_t status = gui_render_to_png (demo_png, 640, 520, &a.state);
+    if (demo_retry_png) {
+      gui_state_apply_retry_message (&a.state,
+        "Same area already scanned — lift fully, shift ~2mm or tilt slightly [guidance=down-right reason=duplicate]");
+      gui_state_apply_finger_status (&a.state, FP_FINGER_STATUS_NEEDED);
+    }
+    cairo_status_t status = gui_render_to_png (demo_png ? demo_png : demo_retry_png, 640, 520, &a.state);
     if (status != CAIRO_STATUS_SUCCESS)
       g_printerr ("PNG render failed: %s\n", cairo_status_to_string (status));
     return status == CAIRO_STATUS_SUCCESS ? 0 : 1;

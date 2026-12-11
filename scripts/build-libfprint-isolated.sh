@@ -44,7 +44,10 @@ meson test -C "$build" --suite unit-tests --print-errorlogs
 # Version script must hide every Rust ABI entry point, including buffer_free.
 leaks=$(nm -D --defined-only "$build/libfprint/libfprint-2.so" | awk '$3 ~ /^elanpress_/ {print $3}')
 [[ -z $leaks ]] || { printf 'Leaked Rust ABI symbols:\n%s\n' "$leaks" >&2; exit 1; }
-cc -std=c11 -Wall -Wextra -Werror \
+for mode in plain sanitized; do
+sanitizer=()
+[[ $mode == plain ]] || sanitizer=(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie -no-pie)
+cc -std=c11 -Wall -Wextra -Werror "${sanitizer[@]}" \
    -I"$root/driver/elanpress" -I"$root/crates/elanpress-core/include" \
    -I"$src/libfprint" -I"$build/libfprint" \
    $(pkg-config --cflags glib-2.0 gio-2.0 gobject-2.0 gusb) \
@@ -52,11 +55,12 @@ cc -std=c11 -Wall -Wextra -Werror \
    -L"$build/libfprint" -Wl,-rpath,"$build/libfprint" -lfprint-2 \
    "$root/target/release/libelanpress_core.a" \
    $(pkg-config --libs glib-2.0 gio-2.0 gobject-2.0 gusb) -lm -lpthread -ldl \
-   -o "$build/test-libfprint-driver"
+   -o "$build/test-libfprint-driver-$mode"
 FP_DRIVERS_ALLOWLIST=elanpress G_DEBUG=fatal-warnings \
-    "$build/test-libfprint-driver" "$build/libfprint/libfprint-2.so"
+    ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+    "$build/test-libfprint-driver-$mode" "$build/libfprint/libfprint-2.so"
 # Compile the production adapter into a second test with transport-only mocks.
-cc -std=c11 -Wall -Wextra -Werror \
+cc -std=c11 -Wall -Wextra -Werror "${sanitizer[@]}" \
    -I"$root/driver/elanpress" -I"$root/crates/elanpress-core/include" \
    -I"$src/libfprint" -I"$build/libfprint" -I"$src" -I"$build" \
    -I"$src/libfprint/nbis/include" -I"$src/libfprint/nbis/libfprint-include" \
@@ -66,6 +70,8 @@ cc -std=c11 -Wall -Wextra -Werror \
    -L"$build/libfprint" -Wl,-rpath,"$build/libfprint" -lfprint-2 \
    "$root/target/release/libelanpress_core.a" \
    $(pkg-config --libs glib-2.0 gio-2.0 gobject-2.0 gusb) -lm -lpthread -ldl \
-   -o "$build/test-elanpress-adapter"
-G_DEBUG=fatal-warnings "$build/test-elanpress-adapter"
+   -o "$build/test-elanpress-adapter-$mode"
+G_DEBUG=fatal-warnings ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
+    UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 "$build/test-elanpress-adapter-$mode"
+done
 echo "PASS: isolated libfprint build, 3 unit suites, C integration/SSM tests, zero exported Rust ABI symbols"

@@ -4,28 +4,31 @@
 
 Implemented in pure Rust `std`, with **zero crates.io dependencies**. This is an
 **offline core/ABI milestone**, not permission to deploy authentication or claim
-population FAR. No USB, `work/`, libfprint installation, PAM or GUI process changes.
+population FAR. Enrollment ergonomics are shared with the isolated driver/GUI;
+this revision accessed no physical USB or system authentication.
 
 Latest numerical run (`private/m3-mosaic-eval.txt`, mode 0600):
 
 - Fifteen-patch codec: **132,067 bytes**, decode + all gallery precomputation
-  **39.513 ms** (2.634 ms/patch); construction + encoding 39.111 ms.
+  **33.466 ms** (2.231 ms/patch); construction + encoding 33.359 ms.
 - Maximum absolute **winning gallery score** difference, original f32 evidence
   versus decoded gallery: **0.002961665**, below 0.005. All **50/50 decisions
   identical**: B genuine 10/10; real C 0/10; mirror/vertical/180° negatives 0/30.
-- Sequential A enrollment: **8/15 accepted**, 3 duplicate retries, 4 connectivity
-  retries, no quality retries. **Not completed**; do not silently reduce target.
-  Coverage **1151/3840 cells (29.974%)**. Injected quality-passing C28 is rejected
+- Sequential A enrollment: **9 accepted from 15 presses**, target **12** (previously
+  8 accepted, target 15). **3 duplicate + 3 connectivity retries, 0 quality retries**.
+  The gain is only one scan, not a demonstrated large improvement; **9/12 is not
+  completed**. Coverage **1267/3840 cells (32.995%)**. Injected quality-passing C28
+  is rejected
   by connectivity at **0.324548423**, without changing coverage or accepted count.
-- Serialized connected eight-patch template: **70,446 bytes**; construction +
-  serialization **20.444 ms**, deserialize + precompute **22.830 ms**.
+- Serialized connected nine-patch `EPTPL001` template: **79,249 bytes**; construction +
+  serialization **21.703 ms**, deserialize + precompute **20.733 ms**.
 - Connected-template B TAR **9/10** (B22 rejects); real C FAR **0/10**; each of
   mirrored B, vertically flipped B and 180° B **0/10**. These are development
   observations, not independent identities or deployment FAR estimates.
-- Four-worker B verification mean **31.531 ms**; raw steady selection + extraction
-  + verification mean **33.080 ms**, excluding acquisition. Timings are load-sensitive.
-- Genuine consistent-neighbor counts, sorted: `[0,2,2,4,4,4,5,5,5,6]`; real C all
-  zero. Mirror negatives have eight zeros and two ones; other transforms all zero.
+- Four-worker B verification mean **32.052 ms**; raw steady selection + extraction
+  + verification mean **36.467 ms**, excluding acquisition. Timings are load-sensitive.
+- Genuine consistent-neighbor counts, sorted: `[0,2,2,4,5,5,5,6,6,7]`; real C all
+  zero. Mirror negatives have eight zeros, one one and one two; other transforms all zero.
   Thus consistency is useful diagnostic evidence, **not an authorization bonus**.
 
 A's existing sequence is not guided center-outward acquisition. Missing connected
@@ -85,17 +88,23 @@ ablations still false-accept and are never used for authorization.
 ## Enrollment and coverage (`mosaic.rs`)
 
 `ProcessedFrame` aliases the existing `RidgeImage`; `process_record` and
-`feed_raw_sequence` share steady-five-frame fusion. Defaults: target 15, max 20,
+`feed_raw_sequence` share steady-five-frame fusion. Defaults: **target 12**, max 20,
 contact >=2200 **and** fraction >=0.28, coherence >=0.55, contrast >=100,
-connectivity **strictly >0.70**, novelty >=0.12. Configurations cannot weaken these
-floors; up to three early reinforcement patches can be requested (default one,
-meaning anchor only). Rust target/max are configurable through 32; C target 1..20.
+connectivity **strictly >0.70**, novelty >=**0.06** (config floor 0.05). Quality and
+connectivity floors remain strict. The first **three** connected quality-passing
+scans reinforce the core; only near-identical repeats are rejected there
+(novelty <0.02 AND angle difference <3° AND pose distance <4 px to an existing scan).
+Expansion accepts spatial novelty OR minimum angle difference to **all** existing
+patches >=10°; neither bypasses connectivity. Rust target/max are configurable
+through 32; C target remains 1..20 with unchanged signatures.
 
 The first quality-passing press anchors at zero. Every later accepted patch must
 match an existing patch above the connectivity gate. Masks are projected into an
 80x48 grid, 4 px/cell, x in [-160,160), y in [-96,96). Novelty is newly covered
 cells divided by that press's projected in-canvas cells. Retries never stamp masks
-or enter the gallery. Completion requires accepted count >= target; further feeds
+or enter the gallery. Reports, including C `canvas_*`, retain the last **accepted**
+pose on every retry (zero before the anchor), never a failed match pose.
+Completion requires accepted count >= target; further feeds
 do not modify the template. Partial nonempty export supports offline diagnosis;
 a driver must require `Completed` before persisting a normal enrollment.
 
@@ -108,12 +117,16 @@ bundle adjustment.
 
 Cells contain saturating u8 patch counts. Sector order is Center,N,NE,E,SE,S,SW,W,NW;
 center is |x|<40, |y|<20, outer cells use eight angular sectors. Fill ratios use the
-actual number of cells in each sector. `progress` is covered-grid fraction;
-stage progress is independently accepted/target. Coverage guidance selects the
-least-filled outer sector touching covered territory, with deterministic ties.
+cells inside a realistic centered ellipse (radii 120×72 px), not empty far-away
+corners. `progress` still counts the full grid; stage progress is accepted/target.
+Guidance prefers Center until three patches, then the least-filled adjacent
+uncovered zone, with a 0.10 N/S fill penalty and deterministic E/W/diagonal ties
+to build a wide connected base before extreme N/S.
 The step result overrides guidance to Center for quality/overlap retries (press
 firmly / return to scanned territory); `snapshot()` gives the long-term outward
-coverage plan. Outcome plus arrow lets headless/UI clients distinguish these cues.
+coverage plan. **Guidance is the target uncovered area on the finger map, NOT a
+physical finger-slide command**; physical motion may be inverted. Render target
+zones rather than motion arrows.
 
 Verification compares **all** patches. `matched` is always `best_score > 0.70`;
 quality_ok reports the matcher contact-support gate (>=1800), not enrollment
@@ -177,10 +190,11 @@ cargo run --release --offline -p elanpress-bench -- eval private/raw-dataset \
   > private/m3-m2-regression.txt
 ```
 
-**56 tests passed**: 34 core, 20 capture unit, one capture offline CLI, one bench,
+**57 tests passed**: 35 core, 20 capture unit, one capture offline CLI, one bench,
 plus doc tests. CRC vectors, truncations, correctly CRC-sealed semantic corruption,
 bounded hostile bytes, roundtrip/idempotence, canonical geometry fidelity, pose
-sign/composition, cell translation/guidance, gates, immutable completion and
+sign/composition, cell translation/guidance, three-scan reinforcement, angular
+expansion, retry pose retention, gates, immutable completion and
 contradictory-pose consistency are covered. Clippy/fmt/header comparison and both
 C profiles pass. Additional C ASan/UBSan run with leak detection passed
 (`private/m3-sanitizers.txt`); Rust code was not sanitizer-instrumented, so this

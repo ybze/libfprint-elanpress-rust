@@ -8,7 +8,7 @@ umask 077
 safe_mode=false
 for arg in "$@"; do
     case "$arg" in
-        --demo-render|--demo-render=*|--demo-window|--help|-h) safe_mode=true ;;
+        --demo-render|--demo-render=*|--demo-render-retry|--demo-render-retry=*|--demo-window|--help|-h) safe_mode=true ;;
     esac
 done
 if [[ -z ${IN_NIX_SHELL:-} ]]; then
