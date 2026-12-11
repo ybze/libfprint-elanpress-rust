@@ -23,6 +23,9 @@
             gusb
             libusb1
             cairo
+            gtk4
+            pango
+            gsettings-desktop-schemas
             usbutils
 
             # Rust core engine & C FFI toolchain
