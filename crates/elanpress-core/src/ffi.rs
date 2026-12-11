@@ -181,9 +181,9 @@ pub struct ElanpressTemplate {
 pub struct ElanpressEnrollReport {
     pub outcome: ElanpressEnrollOutcome,
     pub accepted_patches: u32,
-    /// 0 signals coverage-driven enrollment: min 10, max 24; all nine zones lit.
-    /// Center >= CENTER_LIT_FILL plus two core presses; outer >= OUTER_LIT_FILL.
-    /// Safety ceiling completes at 24 even if some zones remain unlit.
+    /// 0 signals two-ring coverage: min 16, max 28; all nine zones full.
+    /// Center uses three scans; each outer zone uses two dedicated scans.
+    /// Safety ceiling completes at 28 even if some zones remain unlit.
     pub target_patches: u32,
     pub match_score: f32,
     pub novel_ratio: f32,
@@ -194,6 +194,7 @@ pub struct ElanpressEnrollReport {
     pub canvas_y: f32,
     pub canvas_angle_deg: f32,
     pub next_guidance: ElanpressGuidance,
+    /// Center 0/.34/.67/1; outer zones 0/.5/1 (inner-edge / wide-edge).
     pub sector_fill: [f32; 9],
     pub grid_width: u32,
     pub grid_height: u32,
@@ -223,8 +224,8 @@ fn guarded(f: impl FnOnce() -> ElanpressStatus) -> ElanpressStatus {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(ElanpressStatus::InvalidArg)
 }
 /// Only supported dimensions are 150x52. Target 0 selects coverage-driven mode:
-/// min 10, max 24 accepted patches; complete when all nine zones are lit or at 24.
-/// Targets 1..=24 retain fixed-count completion. Returns NULL on error.
+/// min 16, max 28 accepted patches; complete at nine full two-ring zones or at 28.
+/// Targets 1..=28 retain fixed-count completion. Returns NULL on error.
 #[unsafe(no_mangle)]
 pub extern "C" fn elanpress_enroll_new(
     width: u32,
@@ -237,10 +238,10 @@ pub extern "C" fn elanpress_enroll_new(
         }
         let config = if target_patches == 0 {
             EnrollmentConfig::coverage_driven()
-        } else if target_patches <= 24 {
+        } else if target_patches <= 28 {
             EnrollmentConfig {
                 target_patches: target_patches as usize,
-                max_patches: 24,
+                max_patches: 28,
                 ..Default::default()
             }
         } else {

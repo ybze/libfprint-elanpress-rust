@@ -10,7 +10,8 @@
 static inline int
 elanpress_zone_lit (unsigned zone, double fill, unsigned accepted)
 {
-  return isfinite (fill) && (zone != 0 || accepted >= 2) &&
+  (void) accepted;
+  return isfinite (fill) &&
          fill >= (double) (float) (zone == 0 ? CENTER_LIT_FILL : OUTER_LIT_FILL);
 }
 
@@ -28,12 +29,11 @@ elanpress_coverage_percent_values (const double fill[9], unsigned accepted, int 
 {
   if (completed)
     return 100;
+  (void) accepted;
   double sum = 0;
-  for (unsigned i = 0; i < 9; i++) {
-    double threshold = (double) (float) (i == 0 ? CENTER_LIT_FILL : OUTER_LIT_FILL);
-    sum += isfinite (fill[i]) ? fmin (1., fmax (0., fill[i] / threshold)) : 0.;
-  }
-  double pct = floor (85. * sum / 9. + 15. * fmin (1., (double) accepted / COVERAGE_MIN_PATCHES));
+  for (unsigned i = 0; i < 9; i++)
+    sum += isfinite (fill[i]) ? fmin (1., fmax (0., fill[i])) : 0.;
+  double pct = floor (100. * sum / 9.);
   return (unsigned) fmin (99., fmax (0., pct));
 }
 

@@ -423,11 +423,11 @@ elanpress_report_enroll_progress (FpiDeviceElanPress *self, const ElanpressEnrol
 /* Numerical diagnostics only: no frames, templates or pixel values. */
 static void
 elanpress_press_summary (FpiDeviceElanPress *self, const char *action, guint stage,
-                         int outcome, float score, float novelty, float contact)
+                         int outcome, float score, float novelty, float contact, float clarity)
 {
   guint duration_ms = self->num_frames ? (g_get_monotonic_time () - self->t0_us) / 1000 : 0;
-  fp_dbg ("press action=%s stage=%u outcome=%d score=%.6f novelty=%.6f contact=%.6f frames=%u duration_ms=%u",
-          action, stage, outcome, score, novelty, contact, self->num_frames, duration_ms);
+  fp_dbg ("press action=%s stage=%u outcome=%d score=%.6f novelty=%.6f contact=%.6f clarity=%.6f frames=%u duration_ms=%u",
+          action, stage, outcome, score, novelty, contact, clarity, self->num_frames, duration_ms);
 }
 
 static void
@@ -440,7 +440,7 @@ elanpress_enroll_touch_done (FpiSsm *ssm, FpDevice *dev, GError *error)
   elanpress_wait_for_lift (self);
   if (error)
     {
-      elanpress_press_summary (self, "enroll", self->enroll_stage, -1, 0, 0, 0);
+      elanpress_press_summary (self, "enroll", self->enroll_stage, -1, 0, 0, 0, 0);
       if (error->domain != FP_DEVICE_RETRY)
         {
           elanpress_finish (dev, NULL, error);
@@ -452,7 +452,7 @@ elanpress_enroll_touch_done (FpiSsm *ssm, FpDevice *dev, GError *error)
                                          self->num_frames, self->background, &report,
                                          grid, sizeof grid) != ELANPRESS_STATUS_OK)
     {
-      elanpress_press_summary (self, "enroll", self->enroll_stage, -2, 0, 0, 0);
+      elanpress_press_summary (self, "enroll", self->enroll_stage, -2, 0, 0, 0, 0);
       elanpress_finish (dev, NULL, fpi_device_error_new_msg (FP_DEVICE_ERROR_GENERAL, "Rust enrollment rejected burst"));
       return;
     }
@@ -460,7 +460,7 @@ elanpress_enroll_touch_done (FpiSsm *ssm, FpDevice *dev, GError *error)
            report.outcome == ELANPRESS_ENROLL_OUTCOME_COMPLETED)
     {
       elanpress_press_summary (self, "enroll", report.accepted_patches, report.outcome,
-                               report.match_score, report.novel_ratio, report.contact_fraction);
+                               report.match_score, report.novel_ratio, report.contact_fraction, report.quality_clarity);
       elanpress_report_enroll_progress (self, &report, grid);
       if (fpi_device_action_is_cancelled (dev))
         {
@@ -490,7 +490,7 @@ elanpress_enroll_touch_done (FpiSsm *ssm, FpDevice *dev, GError *error)
   else
     {
       elanpress_press_summary (self, "enroll", report.accepted_patches, report.outcome,
-                               report.match_score, report.novel_ratio, report.contact_fraction);
+                               report.match_score, report.novel_ratio, report.contact_fraction, report.quality_clarity);
       g_autofree gchar *message = elanpress_retry_message (&report);
       FpDeviceRetry retry = report.outcome == ELANPRESS_ENROLL_OUTCOME_RETRY_MOVE_FINGER ?
         FP_DEVICE_RETRY_REMOVE_FINGER : FP_DEVICE_RETRY_CENTER_FINGER;
@@ -530,7 +530,7 @@ elanpress_match_touch_done (FpiSsm *ssm, FpDevice *dev, GError *error)
   elanpress_wait_for_lift (self);
   if (error && error->domain != FP_DEVICE_RETRY)
     {
-      elanpress_press_summary (self, "verify", 0, -1, 0, 0, 0);
+      elanpress_press_summary (self, "verify", 0, -1, 0, 0, 0, 0);
       elanpress_finish (dev, NULL, error);
       return;
     }
@@ -542,7 +542,7 @@ elanpress_match_touch_done (FpiSsm *ssm, FpDevice *dev, GError *error)
                                               self->frames, self->timestamps, self->num_frames,
                                               self->background, 4, &report) != ELANPRESS_STATUS_OK)
           {
-            elanpress_press_summary (self, "verify", 0, -2, 0, 0, 0);
+            elanpress_press_summary (self, "verify", 0, -2, 0, 0, 0, 0);
             elanpress_finish (dev, NULL, fpi_device_error_new_msg (FP_DEVICE_ERROR_GENERAL, "Rust verification rejected burst"));
             return;
           }
@@ -559,7 +559,7 @@ elanpress_match_touch_done (FpiSsm *ssm, FpDevice *dev, GError *error)
           }
       }
   elanpress_press_summary (self, "verify", 0, error ? -1 : best_index >= 0 ? 1 : 0,
-                           diagnostic_score, 0, contact);
+                           diagnostic_score, 0, contact, NAN); /* v2 verify has no clarity field */
   if (!quality_ok)
     {
       /* verify/identify_report is ONCE per action (result_reported invariant).

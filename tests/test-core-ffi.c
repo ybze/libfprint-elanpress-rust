@@ -52,8 +52,8 @@ mosaic_flow (void)
   assert (coverage_report.outcome == ELANPRESS_ENROLL_OUTCOME_ACCEPTED);
   elanpress_enroll_free (coverage);
   assert (elanpress_enroll_new (150, 52, 33) == NULL);
-  assert (elanpress_enroll_new (150, 52, 25) == NULL);
-  ElanpressEnrollSession *max_target = elanpress_enroll_new (150, 52, 24);
+  assert (elanpress_enroll_new (150, 52, 29) == NULL);
+  ElanpressEnrollSession *max_target = elanpress_enroll_new (150, 52, 28);
   assert (max_target);
   elanpress_enroll_free (max_target);
   ElanpressEnrollSession *session = elanpress_enroll_new (150, 52, 2);

@@ -294,8 +294,8 @@ run_capture (enum scenario which, gboolean wait_for_lift)
           g_assert_cmpuint (self->timestamps[self->num_frames - 1], ==, which == CLEAR_FLICKER ? 225 : 200);
         }
       g_test_expect_message ("libfprint", G_LOG_LEVEL_DEBUG,
-                             "*press action=enroll stage=3 outcome=0 score=0.900000 novelty=0.100000 contact=0.800000 frames=* duration_ms=*");
-      elanpress_press_summary (self, "enroll", 3, 0, .9f, .1f, .8f);
+                             "*press action=enroll stage=3 outcome=0 score=0.900000 novelty=0.100000 contact=0.800000 clarity=0.750000 frames=* duration_ms=*");
+      elanpress_press_summary (self, "enroll", 3, 0, .9f, .1f, .8f, .75f);
       g_test_assert_expected_messages ();
       if (wait_for_lift)
         g_assert_cmpuint (off_polls, ==, 12);
@@ -379,19 +379,19 @@ main (int argc, char **argv)
   g_assert_true (destroyed);
   /* Drive the production stage mapper with growing, stalled and regressing
    * telemetry; monotonic protection and both completion causes must reach 100. */
-  for (guint count = 1; count <= 24; count++) {
+  for (guint count = 1; count <= 28; count++) {
     report.accepted_patches = count;
     for (guint z = 0; z < 9; z++)
       report.sector_fill[z] = count % 2 ? .1f : .3f;
-    report.outcome = count == 24 ? ELANPRESS_ENROLL_OUTCOME_COMPLETED : ELANPRESS_ENROLL_OUTCOME_ACCEPTED;
+    report.outcome = count == 28 ? ELANPRESS_ENROLL_OUTCOME_COMPLETED : ELANPRESS_ENROLL_OUTCOME_ACCEPTED;
     elanpress_report_enroll_progress (self, &report, grid);
     g_assert_cmpuint (self->enroll_stage, ==, last_progress);
-    if (count < 24)
+    if (count < 28)
       g_assert_cmpuint (last_progress, <=, 99);
   }
   g_assert_cmpuint (last_progress, ==, 100);
   self->enroll_stage = last_progress = 0;
-  report.accepted_patches = 10;
+  report.accepted_patches = 19;
   report.sector_fill[0] = (float) CENTER_LIT_FILL;
   for (guint z = 1; z < 9; z++)
     report.sector_fill[z] = (float) OUTER_LIT_FILL;

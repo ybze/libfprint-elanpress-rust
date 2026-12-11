@@ -23,15 +23,15 @@
 #define DEFAULT_TOUCH_MIN_COVERAGE 0.12
 
 /**
- * Shared with C/GUI via the generated header. Center also needs two core presses.
+ * Shared with C/GUI via the generated header. A lit zone is fully scanned.
  */
-#define CENTER_LIT_FILL 0.70
+#define CENTER_LIT_FILL 0.99
 
-#define OUTER_LIT_FILL 0.35
+#define OUTER_LIT_FILL 0.99
 
-#define COVERAGE_MIN_PATCHES 10
+#define COVERAGE_MIN_PATCHES 16
 
-#define COVERAGE_MAX_PATCHES 24
+#define COVERAGE_MAX_PATCHES 28
 
 /**
  * Status codes returned by C FFI functions.
@@ -91,9 +91,9 @@ typedef struct ElanpressEnrollReport {
   enum ElanpressEnrollOutcome outcome;
   uint32_t accepted_patches;
   /**
-   * 0 signals coverage-driven enrollment: min 10, max 24; all nine zones lit.
-   * Center >= CENTER_LIT_FILL plus two core presses; outer >= OUTER_LIT_FILL.
-   * Safety ceiling completes at 24 even if some zones remain unlit.
+   * 0 signals two-ring coverage: min 16, max 28; all nine zones full.
+   * Center uses three scans; each outer zone uses two dedicated scans.
+   * Safety ceiling completes at 28 even if some zones remain unlit.
    */
   uint32_t target_patches;
   float match_score;
@@ -107,6 +107,9 @@ typedef struct ElanpressEnrollReport {
   float canvas_y;
   float canvas_angle_deg;
   enum ElanpressGuidance next_guidance;
+  /**
+   * Center 0/.34/.67/1; outer zones 0/.5/1 (inner-edge / wide-edge).
+   */
   float sector_fill[9];
   uint32_t grid_width;
   uint32_t grid_height;
@@ -177,8 +180,8 @@ enum ElanpressStatus elanpress_core_frame_diff(const uint16_t *a,
 
 /**
  * Only supported dimensions are 150x52. Target 0 selects coverage-driven mode:
- * min 10, max 24 accepted patches; complete when all nine zones are lit or at 24.
- * Targets 1..=24 retain fixed-count completion. Returns NULL on error.
+ * min 16, max 28 accepted patches; complete at nine full two-ring zones or at 28.
+ * Targets 1..=28 retain fixed-count completion. Returns NULL on error.
  */
 struct ElanpressEnrollSession *elanpress_enroll_new(uint32_t width,
                                                     uint32_t height,

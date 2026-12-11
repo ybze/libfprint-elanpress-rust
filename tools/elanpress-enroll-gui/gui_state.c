@@ -34,6 +34,16 @@ gui_state_coverage_percent (const GuiState *s)
   return elanpress_coverage_percent_values (s->sector_fill, s->accepted_stages,
                                            s->phase == GUI_PHASE_ENROLL_COMPLETE);
 }
+guint
+gui_state_coverage_step (const GuiState *s)
+{
+  if (s->sector_fill[0] < .99)
+    return 1;
+  for (guint i = 1; i < 9; i++)
+    if (s->sector_fill[i] < .49)
+      return 2;
+  return 3;
+}
 
 void
 gui_state_enroll_complete (GuiState *s)
@@ -53,13 +63,12 @@ static void
 enrollment_hint (GuiState *s)
 {
   if (gui_state_coverage_driven (s)) {
-    gboolean center = !elanpress_zone_lit (0, s->sector_fill[0], s->accepted_stages);
-    gboolean full = gui_state_lit_zones (s) == 9;
-    g_strlcpy (s->headline, center ? "Lift and rest your finger" : full ?
-               "Almost done — one more tap" : "Light up the remaining dim areas", sizeof s->headline);
-    g_strlcpy (s->detail, center ? "Press the center of your finger to light up the core" : full ?
-               "Rest your finger once more to finalize" :
-               "Shift or tilt your finger to cover the highlighted region", sizeof s->detail);
+    guint step = gui_state_coverage_step (s);
+    g_strlcpy (s->headline, step == 1 ? "Lift and rest the center of your finger" :
+               step == 2 ? "Slightly shift your finger" : "Roll or tilt further onto the outer edge", sizeof s->headline);
+    g_strlcpy (s->detail, step == 1 ? "Lift between taps to scan the inner core" :
+               step == 2 ? "Light up the highlighted gray area around the center" :
+               "Roll or tilt your finger further onto the highlighted outer edge", sizeof s->detail);
   } else {
     gboolean center = s->accepted_stages < 3;
     g_strlcpy (s->headline, center ? "Lift and rest your finger" : "Great! Now scan the edges", sizeof s->headline);
@@ -119,7 +128,7 @@ gui_state_apply_progress_print (GuiState *s, int completed_stages, FpPrint *prin
     if (target == 0) {
       s->target_stages = 0;
       s->accepted_stages = MIN (accepted, COVERAGE_MAX_PATCHES);
-    } else if (target <= 24) {
+    } else if (target <= 28) {
       s->target_stages = target;
       s->accepted_stages = MIN (accepted, target);
     }

@@ -31,7 +31,7 @@ static void close_and_quit (App *a);
 static void
 redraw (App *a)
 {
-  gtk_widget_set_sensitive (a->verify_button, !a->stopping && !a->busy && (a->saved || a->demo_stage >= 10));
+  gtk_widget_set_sensitive (a->verify_button, !a->stopping && !a->busy && (a->saved || a->demo_stage >= 19));
   gtk_widget_set_sensitive (a->enroll_button, !a->stopping && !a->busy && (a->demo || (a->device && fp_device_is_open (a->device))));
   gtk_widget_queue_draw (a->canvas);
 }
@@ -411,7 +411,7 @@ activate_cb (GtkApplication *application, gpointer user_data)
 int
 main (int argc, char **argv)
 {
-  g_autofree char *finger_name = NULL, *storage = NULL, *demo_png = NULL, *demo_retry_png = NULL, *demo_complete_png = NULL;
+  g_autofree char *finger_name = NULL, *storage = NULL, *demo_png = NULL, *demo_outer_png = NULL, *demo_retry_png = NULL, *demo_complete_png = NULL;
   gboolean verify = FALSE, demo_window = FALSE;
   g_autoptr(GError) error = NULL;
   GOptionEntry options[] = {
@@ -419,6 +419,7 @@ main (int argc, char **argv)
     {"storage", 0, 0, G_OPTION_ARG_FILENAME, &storage, "Private variant dictionary (default private/gui-enroll/test-storage.variant)", "PATH"},
     {"verify", 0, 0, G_OPTION_ARG_NONE, &verify, "Test a saved print without system authentication", NULL},
     {"demo-render", 0, 0, G_OPTION_ARG_FILENAME, &demo_png, "Render synthetic coverage PNG without GTK display or USB", "PNG_PATH"},
+    {"demo-render-outer", 0, 0, G_OPTION_ARG_FILENAME, &demo_outer_png, "Render synthetic outer-edge PNG without GTK display or USB", "PNG_PATH"},
     {"demo-render-retry", 0, 0, G_OPTION_ARG_FILENAME, &demo_retry_png, "Render synthetic retry PNG without GTK display or USB", "PNG_PATH"},
     {"demo-render-complete", 0, 0, G_OPTION_ARG_FILENAME, &demo_complete_png, "Render synthetic completed PNG without GTK display or USB", "PNG_PATH"},
     {"demo-window", 0, 0, G_OPTION_ARG_NONE, &demo_window, "Simulated enrollment window; no USB or storage access", NULL},
@@ -430,9 +431,9 @@ main (int argc, char **argv)
     g_printerr ("%s\n", error->message);
     return 2;
   }
-  if (argc != 1 || ((!!demo_png + !!demo_retry_png + !!demo_complete_png + !!demo_window) > 1) ||
-      (verify && (demo_png || demo_retry_png || demo_complete_png || demo_window))) {
-    g_printerr ("Choose enrollment, --verify, --demo-render[-retry|-complete] PNG, or --demo-window. See --help.\n");
+  if (argc != 1 || ((!!demo_png + !!demo_outer_png + !!demo_retry_png + !!demo_complete_png + !!demo_window) > 1) ||
+      (verify && (demo_png || demo_outer_png || demo_retry_png || demo_complete_png || demo_window))) {
+    g_printerr ("Choose enrollment, --verify, --demo-render[-outer|-retry|-complete] PNG, or --demo-window. See --help.\n");
     return 2;
   }
   if (geteuid () == 0) {
@@ -459,8 +460,8 @@ main (int argc, char **argv)
   App a = {.storage = storage, .finger_name = finger_name, .finger = finger,
            .demo = demo_window, .verify_first = verify};
   gui_state_init (&a.state, finger_name, 0);
-  if (demo_png || demo_retry_png || demo_complete_png) {
-    gui_demo_state (&a.state, finger_name, demo_complete_png ? 10 : 7);
+  if (demo_png || demo_outer_png || demo_retry_png || demo_complete_png) {
+    gui_demo_state (&a.state, finger_name, demo_complete_png ? 19 : demo_outer_png || demo_retry_png ? 15 : 7);
     if (demo_retry_png) {
       static const char *const tokens[] = {"center", "up", "up-right", "right", "down-right", "down", "down-left", "left", "up-left"};
       g_autofree char *message = g_strdup_printf (
@@ -469,7 +470,7 @@ main (int argc, char **argv)
       gui_state_apply_retry_message (&a.state, message);
       gui_state_apply_finger_status (&a.state, FP_FINGER_STATUS_NEEDED);
     }
-    cairo_status_t status = gui_render_to_png (demo_png ? demo_png : demo_retry_png ? demo_retry_png : demo_complete_png, 640, 520, &a.state);
+    cairo_status_t status = gui_render_to_png (demo_png ? demo_png : demo_outer_png ? demo_outer_png : demo_retry_png ? demo_retry_png : demo_complete_png, 640, 520, &a.state);
     if (status != CAIRO_STATUS_SUCCESS)
       g_printerr ("PNG render failed: %s\n", cairo_status_to_string (status));
     return status == CAIRO_STATUS_SUCCESS ? 0 : 1;

@@ -9,38 +9,11 @@ this revision accessed no physical USB or system authentication.
 
 Latest numerical run (`private/m3-mosaic-eval.txt`, mode 0600):
 
-- Coverage-driven **A1..A15** (`target=0`): **10 accepted, 9/9 lit, 100% at
-  A11**; **0 quality, 0 overlap, 1 exact-duplicate retry** (A10). A12..A15 are
-  non-mutating completed feeds. Coverage **1354/3840 cells (35.2604%)** is raw
-  canvas occupancy, not PercentComplete. Enrollment processing **516.211 ms**,
-  including two additional A6 exact-edge replay checks (both retries, unchanged
-  six-patch gallery and coverage); acquisition excluded.
-- Completed 10-patch **EPTPL001: 88,052 bytes**; construct/serialize **20.690 ms**,
-  deserialize/precompute **21.892 ms**. All verification below uses the decoded
-  completed template, not the separate fifteen-patch fidelity gallery.
-- Synthetic independent-texture contacts reach **9/9 at six patches**, remain
-  unfinished through nine (**98%**), then complete at **10 / 100%**. A public-feed
-  unit fixture with a narrow 1,812px contact keeps the core below its threshold,
-  stays unfinished at 10..23 patches, and exports a valid **24-patch / 211,294-byte**
-  template at the safety ceiling. Exact repeated presses never invent coverage.
-
-| Probes | Accepted | Score range | Mean / median / max verify ms (4 workers) |
-|---|---:|---|---|
-| B genuine | **10/10** | 0.831937850–0.898153543 | 30.707 / 30.653 / 34.701 |
-| C real impostor | **0/10** | 0–0.501089394 | 21.742 / 24.682 / 29.721 |
-| MirrorB | **0/10** | 0.358275980–0.631022513 | 32.202 / 30.654 / 43.061 |
-| VFlipB | **0/10** | 0.180773959–0.453682333 | 31.547 / 31.153 / 39.117 |
-| Rot180B | **0/10** | 0.230105281–0.377870947 | 29.997 / 30.552 / 33.406 |
-
-- **0/40 combined false accepts**; `min_genuine=0.831937850`,
-  `max_impostor=0.631022513`, **gap=0.200915337**. Genuine margin above 0.70:
-  0.131937850; negative margin below 0.70: 0.068977487.
-- B raw steady selection/extraction + verification mean **31.964 ms** (no acquisition).
-  Timings are load-sensitive. B diagnostic neighbor counts sorted:
-  `[2,2,2,3,4,4,5,5,6,6]`; they do not authorize anything.
-- Fifteen-patch codec fidelity: **132,067 bytes**, construct/encode 33.222 ms,
-  decode/precompute 32.391 ms; maximum winning score delta **0.002961665**,
-  **50/50 decisions identical**, B 10/10, negatives 0/40.
+- **A1..A15 coverage-driven enrollment:** 14 accepted, one duplicate retry, no quality/overlap retries; **38%, 2/9 full zones**, not completed. Coverage progresses as `3,7,11,11,11,16,22,22,27,27,33,33,33,38,38%`. The historical unguided session cannot supply 19 dedicated coverage units. Partial diagnostic template: **123,264 bytes**, encode **29.317 ms**, decode/precompute **29.781 ms**. Real driver persistence still requires Completed.
+- Partial A-only enrollment verifies held-out **B 10/10**, **C/MirrorB/VFlipB/Rot180B 0/40**. Genuine range **0.831937850–0.898153543**, highest negative **0.631022513**, gap **0.200915337**. B four-worker mean/median/max **41.587/41.865/45.507 ms**; raw preprocessing + verify mean **50.163 ms**.
+- **All 15 A presses** independently exported for codec/verification: **132,067 bytes**, encode **39.367 ms**, decode **34.334 ms**; B **10/10**, each negative group **0/10**, four-worker B mean **48.026 ms**. Winning score delta **0.002961665**, all **50/50 decisions identical** to original floating gallery.
+- **20-patch A-only size/latency stress:** A15 plus five repeated A patches (no extra coverage or independent evidence), **176,082 bytes**, encode **47.913 ms**, decode/precompute **43.161 ms**. B **10/10**, negatives **0/40**; four-worker mean/median/max B **65.169/65.099/68.084 ms**. Negative group means C/MirrorB/VFlipB/Rot180B: **44.367/56.324/57.214/56.652 ms**. These load-sensitive timings were measured while rebuilding the isolated driver. **B never enters any template.**
+- Independent synthetic textures exercise full guidance, not biometric accuracy: core completes at scan **3 (11%)**, every inner ring at **11 (55%)**, every wide rim at **19 (100%, 9/9)**. A single press advances exactly one zone. Safety cap exports **28 patches / 246,506 bytes** even with dark zones; fixed-target mode remains supported.
 
 **Matcher code and verification are unchanged**: full 2D BLPOC + fine detail +
 tangent + anisotropic uniqueness, strictly `score > 0.70` against every patch.
@@ -97,96 +70,24 @@ swapped A remain 14/15, full B 10/10 and cropped B 9/10; sequential/four-worker
 scores and component ablations remain bit-identical. Diagnostic component-only
 ablations still false-accept and are never used for authorization.
 
-## Enrollment and coverage (`mosaic.rs`)
+## Enrollment and two-ring coverage (`mosaic.rs`)
 
-`ProcessedFrame` aliases the existing `RidgeImage`; `process_record` and
-`feed_raw_sequence` share steady-five-frame fusion. Quality floors remain
-contact **>=1800** AND fraction **>=0.23**, coherence **>=0.50**, contrast **>=80**.
-`EnrollmentConfig::coverage_driven()` (C target **0**) selects **min 10 / max 24**.
-Explicit C targets **1..=24** retain fixed-count behavior; Rust's legacy default
-remains fixed target 12/max 20, and explicitly configured fixed target/max can
-still reach 32. No C layout, signature, enum value or API version changes.
+`ProcessedFrame` aliases `RidgeImage`; `process_record`/`feed_raw_sequence` share steady-five-frame fusion. Quality floors remain **1800 pixels AND contact >=0.23, coherence >=0.50, contrast >=80**. `private/m2-diagnose.txt` reports A/B/C mean coherence **0.882465/0.899713/0.829208**. Live RetryQuality contact 0.404/0.644 does not identify which other gate failed: coherence was not logged. There is insufficient curved-edge evidence to justify lowering it to 0.42; flat/invalid quality regressions remain in force. Clarity is now logged by enrollment without changing verification or the ABI.
 
-The first quality-passing press anchors at `(0,0,0)`. Subsequent clean presses
-always compare against the gallery, but **do not require overlap**:
+C target **0** selects coverage-driven **min16/max28**. Explicit C targets **1..=28** complete at their fixed count (the prior 1..24 remain compatible); Rust legacy default stays target12/max20, with explicit fixed targets up to32. EPTPL001, report layouts, signatures, enum values and API version **2** are unchanged; only coverage constants/comments change in the regenerated header.
 
-- **Score >0.70**: compose the true matcher pose relative to the winning parent.
-  Reject only when **all** hold: at least two patches already exist, score **>0.86**,
-  projected novelty **<0.04**, minimum angle difference **<8°**, and minimum center
-  distance **<8 px**. The second press may reinforce even the identical anchor.
-- **Score <=0.70**: accept immediately, stamp the mask at the current guidance
-  zone's nominal canvas pose, and retain that patch in the gallery. Future presses
-  overlapping it compose against that stored parent. Nominal `(x,y,0)` offsets:
-  Center `(0,0)`, Up `(0,-42)`, UpRight `(55,-34)`, Right `(75,0)`,
-  DownRight `(55,34)`, Down `(0,42)`, DownLeft `(-55,34)`, Left `(-75,0)`,
-  UpLeft `(-55,-34)`. These are **visual placement hints, not measured alignment**.
+The 80×48, 4px/cell map retains saturating contact counts. **It no longer determines sector fill.** Explicit bounded `zone_units[9]` records one primary zone per accepted press:
 
-`connect_score_min`, `min_novel_ratio` and `reinforcement_patches` remain accepted
-Rust configuration fields for source compatibility, but do not restore the old
-blocking gates; stitching and duplicate detection use the rules above. C ABI v2
-and `RetryNeedOverlap` stay unchanged; guided enrollment no longer emits it.
+- Center uses three units: **0 → .34 → .67 → 1**. Eight outer sectors N/NE/E/SE/S/SW/W/NW each use two units: **0 → .5 (inner-edge) → 1 (wide-edge)**. Full/"lit" means **>=.99**, not partial contact spill.
+- Anchor credits Center. Connected scores **>0.70** compose real geometry from the best patch; during Phase1 a pose within `|x|<50, |y|<30` credits Center. Otherwise angular position credits only one sector, and only with **novelty >=.05 OR minimum angle difference >=10°**. A near-center new tilt may credit the guided *inner* ring, never a wide rim.
+- Disconnected scores **<=0.70** credit only the guided zone. Inner nominal poses remain Center `(0,0)`, N/S `(0,±42)`, E/W `(±75,0)`, diagonals `(±55,±34)`; outer poses multiply coordinates by **1.4**. These are visual hints, not measured physical alignment. A compact 32×16px elliptical footprint is stamped there; connected contacts retain their full real projection. A separate full projected support grid measures novelty, so compact display stamps cannot make exact replays look novel.
+- The existing exact immobile repeat gate is unchanged: **patches>=2 AND score>.86 AND novel<.04 AND min_angle<8° AND min_distance<8px**. Rejected feeds never mutate the gallery, grid or zone units. A6 replay checks retain this behavior even after nominal disconnected placement.
 
-Masks project into an 80×48 grid, 4 px/cell, x in [-160,160), y in [-96,96).
-Novelty is newly covered cells divided by the press's in-canvas cells. Retries
-never stamp masks or enter the gallery, and reports retain the last accepted pose
-(zero before anchor). Coverage-driven completion requires **accepted >=10 AND
-all nine zones lit**, OR **accepted >=24**. Fixed mode still completes at its
-explicit target. Further feeds are immutable. Partial export remains diagnostic;
-drivers persist only Completed.
+Guidance is **Phase1 Center until full; Phase2 all eight inner rings; Phase3 all eight wide rims**. Each outer phase selects the lowest eligible fill, ties **E,W,NE,NW,SE,SW,N,S**. Completion requires **>=16 patches AND 9/9 full zones**, or the **28 accepted-patch ceiling**. Honest dedicated completion takes **19 accepted scans (3+8+8)**. Retries do not count against the accepted-patch ceiling; further completed feeds are immutable. Legacy fixed mode keeps its three-center-tap guidance and quality-retry override.
 
-**Enrollment trusts quality, not finger identity.** A clean different finger can
-also enroll; the caller/user must present the same finger throughout a trusted
-enrollment. The old C28 injection/rejection expectation is intentionally removed
-from the sequential A benchmark, not silently included in its genuine gallery.
-Verification still rejects impostors against a genuinely enrolled gallery.
+PercentComplete is **`floor(100 * sum(sector_fill) / 9)`**, capped at **99** before Completed and **100** afterwards, including safety-cap completion. Rust, driver and GUI share these semantics; `snapshot.progress` remains raw grid occupancy, not enrollment completion or confidence. A capped enrollment must not invent full areas in its telemetry or GUI.
 
-Coordinates are centered pixel units, x right, y down; positive angles clockwise.
-Matcher relative pose maps probe into reference. Composition is
-`canvas_translation = parent_translation + R(parent_angle)*relative_translation`,
-`canvas_angle = parent_angle + relative_angle` (wrapped to [-180,180)). These are
-estimated rigid poses, not calibrated physical finger dimensions or drift-free
-bundle adjustment.
-
-Cells contain saturating u8 patch counts. Sector order is Center,N,NE,E,SE,S,SW,W,NW;
-center is |x|<40, |y|<20, outer cells use eight angular sectors. Fill ratios use the
-cells inside a realistic centered ellipse (radii 120×72 px), not empty far-away
-corners. `progress` still measures full-grid occupancy. Lit criteria are shared
-with C/GUI through cbindgen constants: **Center >=0.70 plus >=2 accepted core
-reinforcement presses**, every outer sector **>=0.35**. Initial guidance stays
-Center until that criterion holds; afterwards choose the **lowest-fill unlit
-outer sector**, with stable tie order **E,W,NE,NW,SE,SW,N,S**. When 9/9 are lit but
-accepted <10, guide the least-filled outer region for reinforcement. Completed
-always guides Complete. Fixed mode retains the original three-center-tap and
-zone-order-tie guidance, including its quality-retry Center override.
-
-PercentComplete is `floor(85 * sum(min(1, fill[i]/threshold[i])) / 9 +
-15 * min(1, accepted/10))`, capped at 99 until Completed, then 100. It is not
-raw canvas occupancy or an authentication confidence. The shared pure C math is
-`driver/elanpress/elanpress-coverage.h`, included by the adapter helpers and GUI.
-Float thresholds are promoted to double **after** f32 conversion, matching the
-ABI's f32 fills transported as GVariant doubles even at exact threshold values.
-
-### Reachability proof / geometry regression
-
-The existing nominal offsets need no adjustment. For a centered **1,812-pixel**
-elliptical 150×52 contact mask (radii **36×16 px**, just above the 1,800px floor),
-projection at each `zone_pose` produces these exact sector cell ratios:
-
-| Sector | Covered / denominator | Fill |
-|---|---:|---:|
-| N, S | 76 / 124 | 0.612903 |
-| NE, SE, SW, NW | 107 / 171 | 0.625731 |
-| E, W | 128 / 282 | 0.453901 |
-
-Every normal stamp exceeds **0.35 in one press** (minimum margin 0.103901).
-The unit test exercises each of the eight directions independently. This proves
-reachability for the representative centered contact, not for every arbitrary
-1,800px mask or real physical motion; the 24-patch ceiling covers hard-to-reach
-edges. Exact repeats are still retried, and arbitrarily many quality/duplicate
-retries cannot be bounded by an *accepted*-patch ceiling.
-
-Guided coverage is illustrative when patches are disconnected, not a physical
-reconstruction. No physical slide arrows are implied.
+Enrollment trusts quality, **not identity**: the same finger must be presented throughout a trusted enrollment. Verification still compares all stored patches without a geometric score bonus. Guided disconnected coverage is illustrative, not a calibrated reconstruction.
 
 Verification compares **all** patches. `matched` is always `best_score > 0.70`;
 quality_ok reports the matcher contact-support gate (>=1800), not enrollment
@@ -250,15 +151,4 @@ cargo run --release --offline -p elanpress-bench -- eval private/raw-dataset \
   > private/m3-m2-regression.txt
 ```
 
-**62 tests passed**: 40 core, 20 capture unit, one capture offline CLI, one bench,
-plus doc tests. CRC vectors, truncations, correctly CRC-sealed semantic corruption,
-bounded hostile bytes, roundtrip/idempotence, canonical geometry fidelity, pose
-sign/composition, cell translation/guidance, legacy three-scan reinforcement, all eight one-press zone thresholds, full-coverage
-minimum-count completion, public-feed dark-core safety-cap termination, percentage
-boundaries, exact duplicates, disconnected placement and subsequent
-stitching, exact quality floors, retry pose retention, immutable completion and
-contradictory-pose consistency are covered. Clippy/fmt/header comparison and both
-C profiles pass. Additional C ASan/UBSan run with leak detection passed
-(`private/m3-sanitizers.txt`); Rust code was not sanitizer-instrumented, so this
-is not a formal proof of arbitrary-caller memory safety. Current logs: `private/coverage-{core-checks,driver-build,gui-build,eval-run}.txt`
-(0600). No images or template blobs were written.
+**62 workspace tests passed** (40 core, 20 capture unit, one offline capture CLI, one bench), plus doc tests. Coverage tests exercise connected/disconnected no-spill updates, three phases, 19-scan completion, near-center tilt restrictions, exact duplicate nonmutation, the 16-patch floor, 28-patch ceiling/codec, immutable completion, and legacy fixed mode. Existing quality, matcher anti-impostor, hostile codec, pose/sign and ownership tests remain enabled. Clippy `-D warnings`, fmt, regenerated-header byte comparison, strict debug/release C FFI smoke tests, isolated driver tests and GUI tests pass. C integration/state suites also run under ASan/UBSan with leak detection; Rust/upstream libraries are not sanitizer-instrumented. Numerical report remains `private/m3-mosaic-eval.txt` (0600). No physical USB, system authentication changes, biometric image/template export or git commit.

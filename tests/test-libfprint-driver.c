@@ -114,20 +114,20 @@ check_coverage_enrollment (guint target)
     g_assert_cmpuint (next, >=, pct);
     pct = next;
     g_assert_cmpuint (r.target_patches, ==, target);
-    g_assert_cmpuint (r.accepted_patches, <=, 24);
+    g_assert_cmpuint (r.accepted_patches, <=, 28);
     if (r.outcome == ELANPRESS_ENROLL_OUTCOME_COMPLETED)
       break;
     g_assert_cmpuint (pct, <=, 99);
   }
   g_assert_cmpint (r.outcome, ==, ELANPRESS_ENROLL_OUTCOME_COMPLETED);
   g_assert_cmpuint (pct, ==, 100);
-  g_assert_cmpuint (r.accepted_patches, >=, 10);
+  g_assert_cmpuint (r.accepted_patches, >=, 16);
   if (target == 0) {
     double fill[9];
     for (guint i = 0; i < 9; i++) fill[i] = r.sector_fill[i];
-    g_assert_true (elanpress_lit_zones (fill, r.accepted_patches) == 9 || r.accepted_patches == 24);
+    g_assert_true (elanpress_lit_zones (fill, r.accepted_patches) == 9 || r.accepted_patches == 28);
   } else
-    g_assert_cmpuint (r.accepted_patches, ==, 24);
+    g_assert_cmpuint (r.accepted_patches, ==, target);
   guint8 *blob = NULL;
   uintptr_t len = 0;
   g_assert_cmpint (elanpress_enroll_export_template (session, &blob, &len), ==, ELANPRESS_STATUS_OK);
@@ -135,6 +135,7 @@ check_coverage_enrollment (guint target)
   ElanpressTemplate *tpl = NULL;
   g_assert_cmpint (elanpress_template_from_bytes (blob, len, &tpl), ==, ELANPRESS_STATUS_OK);
   g_assert_cmpuint (elanpress_template_patch_count (tpl), ==, r.accepted_patches);
+  g_print ("PASS: target=%u patches=%u bytes=%zu coverage=%u%%\n", target, r.accepted_patches, (size_t) len, pct);
   elanpress_template_free (tpl);
   elanpress_buffer_free (blob, len);
   elanpress_enroll_free (session);
@@ -257,6 +258,7 @@ main (int argc, char **argv)
   check_template_roundtrip ();
   check_coverage_enrollment (0);
   check_coverage_enrollment (24);
+  check_coverage_enrollment (28);
   g_assert_cmpint (dlclose (handle), ==, 0);
   g_print ("PASS: isolated load/context, zero-background touch, EPTPL001/FP3 v2 roundtrip, guidance/telemetry, v1/corrupt rejection\n");
   return 0;

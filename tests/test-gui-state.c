@@ -41,12 +41,12 @@ check_progress (void)
   for (guint i = 1; i < 9; i++)
     g_assert_cmpfloat (s.sector_fill[s.next_guidance], <=, s.sector_fill[i]);
   g_assert_true (s.has_last_pose);
-  g_assert_cmpfloat (s.last_x, ==, -55);
-  g_assert_cmpfloat (s.last_y, ==, 34);
+  g_assert_cmpfloat (s.last_x, ==, 0);
+  g_assert_cmpfloat (s.last_y, ==, 0);
   g_assert_cmpfloat (s.last_angle_deg, ==, 0);
   g_assert_cmpint (s.finger_prompt, ==, GUI_FINGER_LIFT);
-  g_assert_cmpstr (s.headline, ==, "Light up the remaining dim areas");
-  g_assert_cmpstr (s.detail, ==, "Shift or tilt your finger to cover the highlighted region");
+  g_assert_cmpstr (s.headline, ==, "Slightly shift your finger");
+  g_assert_cmpstr (s.detail, ==, "Light up the highlighted gray area around the center");
   g_assert_cmpint (s.feedback_us, >, 0);
   gsize len;
   const guchar *pixels = fp_image_get_data (fp_print_get_image (print), &len);
@@ -79,7 +79,7 @@ check_progress (void)
   gui_state_apply_progress_print (&s, 2, NULL);
   g_assert_cmpuint (s.accepted_stages, ==, 2);
   g_assert_cmpstr (gui_guidance_label ((GuiGuidance) -1), ==, "Center");
-  gui_demo_state (&s, "left-index", 12);
+  gui_demo_state (&s, "left-index", 19);
   g_assert_cmpint (s.phase, ==, GUI_PHASE_ENROLL_COMPLETE);
   g_assert_cmpint (s.next_guidance, ==, GUI_GUIDANCE_COMPLETE);
   g_assert_cmpstr (s.headline, ==, "All set! Full fingerprint covered");
@@ -95,33 +95,23 @@ check_coverage (void)
   g_assert_cmpuint (s.target_stages, ==, 0);
   g_assert_cmpuint (gui_state_coverage_percent (&s), ==, 0);
   guint previous = 0;
-  for (guint stage = 1; stage <= 10; stage++) {
+  for (guint stage = 1; stage <= 19; stage++) {
     gui_demo_state (&s, NULL, stage);
     guint pct = gui_state_coverage_percent (&s);
     g_assert_cmpuint (pct, >=, previous);
-    g_assert_cmpuint (pct, <=, stage < 10 ? 99 : 100);
+    g_assert_cmpuint (pct, <=, stage < 19 ? 99 : 100);
+    g_assert_cmpuint (gui_state_coverage_step (&s), ==, stage < 3 ? 1 : stage < 11 ? 2 : 3);
     previous = pct;
   }
   g_assert_cmpuint (previous, ==, 100);
   g_assert_cmpuint (gui_state_lit_zones (&s), ==, 9);
-  g_assert_cmpuint (s.accepted_stages, ==, 10);
-  /* Exact f32 telemetry boundaries, including the two-core-press rule. */
-  s.sector_fill[0] = (float) CENTER_LIT_FILL;
-  for (guint i = 1; i < 9; i++) s.sector_fill[i] = (float) OUTER_LIT_FILL;
+  g_assert_cmpuint (s.accepted_stages, ==, 19);
+  /* Partial rings remain unlit; patch counts cannot invent coverage. */
   s.phase = GUI_PHASE_ENROLLING;
-  s.accepted_stages = 1;
+  s.sector_fill[3] = .5;
   g_assert_cmpuint (gui_state_lit_zones (&s), ==, 8);
-  s.accepted_stages = 9;
-  g_assert_cmpuint (gui_state_lit_zones (&s), ==, 9);
-  g_assert_cmpuint (gui_state_coverage_percent (&s), ==, 98);
-  gui_state_apply_progress_print (&s, 98, NULL);
-  g_assert_cmpuint (s.accepted_stages, ==, 9);
-  g_assert_cmpstr (s.headline, ==, "Almost done — one more tap");
-  s.accepted_stages = 10;
-  g_assert_cmpuint (gui_state_coverage_percent (&s), ==, 99);
-  s.sector_fill[3] = .349;
-  g_assert_cmpuint (gui_state_lit_zones (&s), ==, 8);
-  s.accepted_stages = 24;
+  g_assert_cmpuint (gui_state_coverage_percent (&s), ==, 94);
+  s.accepted_stages = 28;
   gui_state_enroll_complete (&s);
   g_assert_cmpuint (gui_state_coverage_percent (&s), ==, 100);
   g_assert_cmpuint (gui_state_lit_zones (&s), ==, 8); /* cap never invents lit areas */
@@ -343,7 +333,7 @@ check_png (void)
   g_auto(GStrv) env = g_get_environ ();
   env = g_environ_unsetenv (env, "DISPLAY");
   env = g_environ_unsetenv (env, "WAYLAND_DISPLAY");
-  const char *modes[] = {"--demo-render", "--demo-render-retry", "--demo-render-complete"};
+  const char *modes[] = {"--demo-render", "--demo-render-outer", "--demo-render-retry", "--demo-render-complete"};
   for (guint i = 0; i < G_N_ELEMENTS (modes); i++) {
     const char *png = "target/gui/test-preview.png";
     char *argv[] = {"target/gui/elanpress-enroll-gui", (char *) modes[i], (char *) png, NULL};

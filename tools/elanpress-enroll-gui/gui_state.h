@@ -43,4 +43,5 @@ const char *gui_guidance_label (GuiGuidance guidance);
 gboolean gui_state_coverage_driven (const GuiState *s);
 guint gui_state_lit_zones (const GuiState *s);
 guint gui_state_coverage_percent (const GuiState *s);
+guint gui_state_coverage_step (const GuiState *s);
 void gui_state_enroll_complete (GuiState *s);
