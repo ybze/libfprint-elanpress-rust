@@ -32,10 +32,12 @@ replaces the old SIFT/matcher sources. Static linking includes math, threads, dl
 
 Verified inside the offline Nix shell:
 
-- Rust: **57 tests passed**, clippy `-D warnings` and formatting passed.
-- Fresh isolated build passed; **zero warnings in `elanpress.c`**, compiled with
-  `-Wall -Wextra -Werror`. One unchanged upstream NBIS warning remains in
-  `nbis/mindtct/remove.c:1377` (`removed` set but unused).
+- Rust: **58 tests passed**, clippy `-D warnings` and formatting passed.
+- Isolated rebuild passed; **zero warnings in `elanpress.c`**, compiled with
+  `-Wall -Wextra -Werror`. Meson notes that upstream introspection-based driver
+  tests are skipped; our hardware-free driver/adapter tests below run explicitly.
+  A full upstream build also has the previously documented unrelated NBIS
+  `removed`-unused warning; no adapter warnings are suppressed.
 - All three unit suites passed: `fpi-assembling`, `fpi-ssm`, `fpi-device`.
 - `tests/test-libfprint-driver.c` compiled with `-Wall -Wextra -Werror` and passed:
   explicit local `.so` load, `FP_DRIVERS_ALLOWLIST=elanpress`, context construction
@@ -53,7 +55,7 @@ Verified inside the offline Nix shell:
   leak detection (upstream shared library/Rust uninstrumented). The adapter
   asserts readiness only after active background capture, exact deduplicated
   `NONE → NEEDED → NEEDED|PRESENT → PRESENT → NEEDED` lift transitions,
-  two-frame clean lifts, two-clear-frame flicker tolerance and 50-frame darker-only
+  100 ms two-frame clean lifts, numerical summary domain/fields, two-clear-frame flicker tolerance and 50-frame darker-only
   idle background refresh. The integration fixture releases all GVariant refs.
 
 ## Protocol and ownership
@@ -76,10 +78,11 @@ Zero background is supported: synthetic ~6000 ADC frames give **100% touch
 coverage** against zero using the unchanged 1200 delta / 12% coverage defaults.
 
 Touched frames and relative monotonic timestamps (first = 0) form one burst:
-5 ms extra polling, maximum **28 polls / 700 ms**; **three** clear frames finish.
-Clean lifts with two touched frames and elapsed ≥120 ms are usable; ultra-brief
-presses retry TOO_SHORT. ≥10 frames, ≥260 ms and four consecutive steady touched
-frames (mean absolute diff ≤100) finish early. Only touched frames
+5 ms extra polling, maximum **26 polls / 650 ms**; three clear frames finish
+when elapsed **>=80 ms**. Two touched frames suffice for a clean ~100 ms tap;
+TOO_SHORT is used only for **<2 frames or <70 ms**. **>=8 frames, >=200 ms,
+>=3 consecutive steady frames**, mean absolute diff **<=110**, finish early.
+Only touched frames
 are fed to Rust. Ten consecutive clear frames gate the next press, including
 internal quality retries and subsequent actions. Capture reports NEEDED|PRESENT
 (HOLD STILL); the lift wait reports **PRESENT only**, then ten clear frames change
@@ -101,15 +104,32 @@ Progress accepts a floating `FpPrint` with an 80×48 grayscale coverage image
 `fpi_print_new`). `fp_print_get_image()` and ordinary `fpi-data` property access
 work; retry progress passes **NULL print + retry error**, never both. Retry text
 ends in `[guidance=<token> reason=<reason>]` for M3-3 (legacy tags still parse).
-Quality distinguishes contact <0.28 (press firmer) from blur (hold steady); overlap
-asks for the glowing zone, duplicates suggest full lift + ~2mm shift or tilt,
-and ultra-short taps ask for ~0.5s. Tokens name map targets, not slide commands.
+Quality distinguishes contact <0.23 from blur. Friendly reasons:
+
+- `Press a bit firmer on the sensor [guidance=center reason=low-contact]`
+- `Hold finger still for a moment [guidance=center reason=blurry]`
+- `Same exact spot — shift slightly or tilt finger [guidance=<token> reason=duplicate]`
+- `Too quick — rest finger briefly (~0.3s) [guidance=center reason=too-short]`
+
+`RetryNeedOverlap` text/enum remain compatible but the guided core no longer emits
+that outcome. Enrollment accepts quality-passing disconnected regions using
+nominal guided placement (see `m3-mosaic.md`); verification is unchanged.
+
+Every enroll/verify press emits an `fp_dbg` summary with `action`, `stage`, `outcome`,
+`score`, `novelty`, `contact`, `frames`, `duration_ms`. Verification novelty is 0
+(not applicable), score is the maximum diagnostic score even on no-match; capture
+errors use outcome -1, core errors -2 and unavailable metrics 0. No raw pixels.
+The adapter explicitly sets `G_LOG_DOMAIN="libfprint"` (overriding upstream's
+component suffix), so `G_MESSAGES_DEBUG=libfprint` includes these summaries.
+Keep redirected live logs beneath `private/` with mode 0600; the launcher uses
+umask 077. No logs are enabled by default.
+
 Final templates and progress telemetry are
 distinct payloads. Session/template handles, bursts and backgrounds are freed
 on completion/cancel/close/finalize; pending transfers own their USB buffers and
 check cancellation before using cleared action resources.
 
 This is isolated integration, **not authentication readiness or hardware/TAR/FAR
-acceptance**. M3-1/M2 coverage limitations still apply; no claim of production
+acceptance**. The current A/B development run completes 12/12, B 10/10 and negatives 0/40; no claim of production
 10/10 reliability is made. No `/usr`/`/etc`, fprintd, PAM or physical USB access,
 and no git commit, are part of this milestone.

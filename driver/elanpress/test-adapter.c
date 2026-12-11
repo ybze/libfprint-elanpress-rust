@@ -149,7 +149,7 @@ mock_submit (FpiUsbTransfer *t, guint timeout, GCancellable *cancel,
         (scenario == REFRESH || scenario == NO_REFRESH ? 500 : 0);
       if (state == CAP_POLL_READ)
         {
-          clock_us += scenario == MAX_TIME || scenario == TWO_FRAME_LIFT ? 60000 : 25000;
+          clock_us += scenario == MAX_TIME ? 60000 : 25000;
           if (self->wait_for_finger_off)
             {
               /* First two polls are still touched; then exactly ten clear. */
@@ -161,7 +161,7 @@ mock_submit (FpiUsbTransfer *t, guint timeout, GCancellable *cancel,
               value = 6000;
               if (scenario == MAX_FRAMES || scenario == MAX_TIME)
                 value += (polls % 2) * 200;
-              if ((scenario == SHORT_LIFT && polls > 2) || (scenario == EARLY_LIFT && polls > 5) ||
+              if ((scenario == SHORT_LIFT && polls > 1) || (scenario == EARLY_LIFT && polls > 5) ||
                   (scenario == TWO_FRAME_LIFT && polls > 2))
                 value = 0;
               if (scenario == CLEAR_FLICKER && (polls == 5 || polls == 6))
@@ -220,11 +220,11 @@ run_capture (enum scenario which, gboolean wait_for_lift)
   self->fw_version = which == OLD_FW ? 0x0137 : 0x0187;
   self->wait_for_finger_off = wait_for_lift;
   if (which == CAL_STALL)
-    g_test_expect_message (NULL, G_LOG_LEVEL_WARNING, "*calibration timed out after 100 polls*");
+    g_test_expect_message ("libfprint", G_LOG_LEVEL_WARNING, "*calibration timed out after 100 polls*");
   if (which == CAL_ERROR)
-    g_test_expect_message (NULL, G_LOG_LEVEL_WARNING, "*optional pre-LED calibration failed*");
+    g_test_expect_message ("libfprint", G_LOG_LEVEL_WARNING, "*optional pre-LED calibration failed*");
   if (which == CAL_BAD_STATUS)
-    g_test_expect_message (NULL, G_LOG_LEVEL_WARNING, "*calibration status 0x7f*");
+    g_test_expect_message ("libfprint", G_LOG_LEVEL_WARNING, "*calibration status 0x7f*");
   elanpress_capture_touch (self, capture_done);
   while (!finished)
     g_main_context_iteration (NULL, TRUE);
@@ -254,21 +254,28 @@ run_capture (enum scenario which, gboolean wait_for_lift)
       g_assert_true (saw_present);
       g_assert_cmpuint (self->timestamps[0], ==, 0);
       if (which == MAX_FRAMES)
-        g_assert_cmpuint (self->num_frames, ==, 28);
+        g_assert_cmpuint (self->num_frames, ==, 26);
       else if (which == MAX_TIME)
         {
-          g_assert_cmpuint (self->num_frames, ==, 13);
-          g_assert_cmpuint (self->timestamps[12], >=, 700);
+          g_assert_cmpuint (self->num_frames, ==, 12);
+          g_assert_cmpuint (self->timestamps[11], >=, 650);
         }
       else if (which == EARLY_LIFT)
         g_assert_cmpuint (self->num_frames, ==, 5);
       else if (which == TWO_FRAME_LIFT)
-        g_assert_cmpuint (self->num_frames, ==, 2);
+        {
+          g_assert_cmpuint (self->num_frames, ==, 2);
+          g_assert_cmpuint ((clock_us - self->t0_us) / 1000, ==, 100);
+        }
       else
         {
-          g_assert_cmpuint (self->num_frames, ==, which == CLEAR_FLICKER ? 10 : 12);
-          g_assert_cmpuint (self->timestamps[self->num_frames - 1], ==, 275);
+          g_assert_cmpuint (self->num_frames, ==, which == CLEAR_FLICKER ? 8 : 9);
+          g_assert_cmpuint (self->timestamps[self->num_frames - 1], ==, which == CLEAR_FLICKER ? 225 : 200);
         }
+      g_test_expect_message ("libfprint", G_LOG_LEVEL_DEBUG,
+                             "*press action=enroll stage=3 outcome=0 score=0.900000 novelty=0.100000 contact=0.800000 frames=* duration_ms=*");
+      elanpress_press_summary (self, "enroll", 3, 0, .9f, .1f, .8f);
+      g_test_assert_expected_messages ();
       if (wait_for_lift)
         g_assert_cmpuint (off_polls, ==, 12);
     }

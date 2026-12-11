@@ -20,9 +20,9 @@ static void
 enrollment_hint (GuiState *s)
 {
   gboolean center = s->accepted_stages < 3;
-  g_strlcpy (s->headline, center ? "Place center of finger" : "Expand your fingerprint map", sizeof s->headline);
-  g_strlcpy (s->detail, center ? "Rest naturally and hold ~0.5s" :
-             "Lift fully, shift ~2mm or tilt slightly to expand the cyan map", sizeof s->detail);
+  g_strlcpy (s->headline, center ? "Lift and rest your finger" : "Great! Now scan the edges", sizeof s->headline);
+  g_strlcpy (s->detail, center ? "Press the center of your finger naturally" :
+             "Slightly shift or tilt your finger to light up the dim areas", sizeof s->detail);
 }
 
 void
@@ -32,7 +32,7 @@ gui_state_begin_prepare (GuiState *s, gboolean verifying)
   s->preparing_verify = verifying;
   s->finger_prompt = GUI_FINGER_NONE;
   g_strlcpy (s->headline, "Preparing sensor", sizeof s->headline);
-  g_strlcpy (s->detail, "Preparing sensor — keep finger off...", sizeof s->detail);
+  g_strlcpy (s->detail, "Keep your finger off the sensor for a moment", sizeof s->detail);
 }
 
 void
@@ -136,7 +136,7 @@ gui_state_apply_finger_status (GuiState *s, FpFingerStatusFlags status)
     s->phase = s->preparing_verify ? GUI_PHASE_VERIFYING : GUI_PHASE_ENROLLING;
     if (s->preparing_verify) {
       g_strlcpy (s->headline, "Test your fingerprint", sizeof s->headline);
-      g_strlcpy (s->detail, "Rest naturally and hold ~0.5s. Isolated test only.", sizeof s->detail);
+      g_strlcpy (s->detail, "Rest your finger naturally. Isolated test only.", sizeof s->detail);
     } else
       enrollment_hint (s);
   }

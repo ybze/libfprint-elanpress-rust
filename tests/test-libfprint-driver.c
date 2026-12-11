@@ -60,17 +60,17 @@ check_guidance (void)
       g_autofree gchar *tag = g_strdup_printf ("[guidance=%s reason=duplicate]", tokens[i]);
       g_assert_cmpstr (elanpress_guidance_token (i), ==, tokens[i]);
       g_assert_true (g_str_has_suffix (message, tag));
-      g_assert_true (g_str_has_prefix (message, "Same area already scanned"));
+      g_assert_true (g_str_has_prefix (message, "Same exact spot — shift slightly or tilt finger"));
     }
   g_assert_cmpstr (elanpress_guidance_token (ELANPRESS_GUIDANCE_COMPLETE), ==, "center");
   g_assert_cmpstr (elanpress_guidance_token ((ElanpressGuidance) -1), ==, "center");
   ElanpressEnrollReport report = { .outcome = ELANPRESS_ENROLL_OUTCOME_RETRY_QUALITY,
-                                  .next_guidance = ELANPRESS_GUIDANCE_UP, .contact_fraction = 0.27f };
+                                  .next_guidance = ELANPRESS_GUIDANCE_UP, .contact_fraction = 0.22f };
   g_autofree gchar *quality = elanpress_retry_message (&report);
-  g_assert_cmpstr (quality, ==, "Press firmer to cover more of the sensor [guidance=center reason=low-contact]");
-  report.contact_fraction = 0.28f;
+  g_assert_cmpstr (quality, ==, "Press a bit firmer on the sensor [guidance=center reason=low-contact]");
+  report.contact_fraction = 0.23f;
   g_autofree gchar *blurry = elanpress_retry_message (&report);
-  g_assert_cmpstr (blurry, ==, "Hold finger steady — scan was blurry [guidance=center reason=blurry]");
+  g_assert_cmpstr (blurry, ==, "Hold finger still for a moment [guidance=center reason=blurry]");
   report.outcome = ELANPRESS_ENROLL_OUTCOME_RETRY_NEED_OVERLAP;
   g_autofree gchar *overlap = elanpress_retry_message (&report);
   g_assert_cmpstr (overlap, ==, "Too far from scanned area — press closer to the glowing zone [guidance=center reason=no-overlap]");

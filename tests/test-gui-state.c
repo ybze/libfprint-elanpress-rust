@@ -30,20 +30,23 @@ check_progress (void)
   gui_state_init (&s, NULL, 0);
   g_assert_cmpuint (s.target_stages, ==, 12);
   g_assert_cmpint (s.phase, ==, GUI_PHASE_PREPARING);
-  g_assert_cmpstr (s.detail, ==, "Preparing sensor — keep finger off...");
+  g_assert_cmpstr (s.detail, ==, "Keep your finger off the sensor for a moment");
   g_assert_cmpstr (s.finger_name, ==, "right-middle");
   g_autoptr(FpPrint) print = gui_demo_progress (8);
   gui_state_apply_progress_print (&s, 7, print);
   g_assert_cmpuint (s.accepted_stages, ==, 8); /* telemetry authoritative */
   g_assert_cmpuint (s.target_stages, ==, 12);
-  g_assert_cmpint (s.next_guidance, ==, GUI_GUIDANCE_DOWN_RIGHT);
+  g_assert_cmpint (s.next_guidance, >=, GUI_GUIDANCE_UP);
+  g_assert_cmpint (s.next_guidance, <=, GUI_GUIDANCE_UP_LEFT);
+  for (guint i = 1; i < 9; i++)
+    g_assert_cmpfloat (s.sector_fill[s.next_guidance], <=, s.sector_fill[i]);
   g_assert_true (s.has_last_pose);
   g_assert_cmpfloat (s.last_x, ==, -12);
   g_assert_cmpfloat (s.last_y, ==, 31);
   g_assert_cmpfloat (s.last_angle_deg, ==, -12);
   g_assert_cmpint (s.finger_prompt, ==, GUI_FINGER_LIFT);
-  g_assert_cmpstr (s.headline, ==, "Expand your fingerprint map");
-  g_assert_cmpstr (s.detail, ==, "Lift fully, shift ~2mm or tilt slightly to expand the cyan map");
+  g_assert_cmpstr (s.headline, ==, "Great! Now scan the edges");
+  g_assert_cmpstr (s.detail, ==, "Slightly shift or tilt your finger to light up the dim areas");
   g_assert_cmpint (s.feedback_us, >, 0);
   gsize len;
   const guchar *pixels = fp_image_get_data (fp_print_get_image (print), &len);
@@ -79,6 +82,8 @@ check_progress (void)
   gui_demo_state (&s, "left-index", 12);
   g_assert_cmpint (s.phase, ==, GUI_PHASE_ENROLL_COMPLETE);
   g_assert_cmpint (s.next_guidance, ==, GUI_GUIDANCE_COMPLETE);
+  g_assert_cmpstr (s.headline, ==, "All set! Fingerprint enrolled");
+  g_assert_cmpstr (s.detail, ==, "Click Test Verify below to try unlocking");
 }
 
 static void
@@ -128,8 +133,8 @@ check_finger (void)
   gui_state_apply_finger_status (&s, FP_FINGER_STATUS_NEEDED);
   g_assert_cmpint (s.finger_prompt, ==, GUI_FINGER_PLACE);
   g_assert_cmpint (s.phase, ==, GUI_PHASE_ENROLLING);
-  g_assert_cmpstr (s.headline, ==, "Place center of finger");
-  g_assert_cmpstr (s.detail, ==, "Rest naturally and hold ~0.5s");
+  g_assert_cmpstr (s.headline, ==, "Lift and rest your finger");
+  g_assert_cmpstr (s.detail, ==, "Press the center of your finger naturally");
   gui_state_apply_finger_status (&s, FP_FINGER_STATUS_NEEDED | FP_FINGER_STATUS_PRESENT);
   g_assert_cmpint (s.finger_prompt, ==, GUI_FINGER_HOLD);
   gui_state_apply_finger_status (&s, FP_FINGER_STATUS_PRESENT);
@@ -148,7 +153,7 @@ check_finger (void)
   gui_state_apply_progress_print (&s, 2, NULL);
   g_assert_false (s.retry_active);
   g_assert_cmpuint (s.retry_count, ==, 1);
-  g_assert_cmpstr (s.headline, ==, "Place center of finger");
+  g_assert_cmpstr (s.headline, ==, "Lift and rest your finger");
   gui_state_apply_finger_status (&s, FP_FINGER_STATUS_NONE);
   g_assert_cmpint (s.finger_prompt, ==, GUI_FINGER_NONE);
   gui_state_begin_prepare (&s, TRUE);
@@ -295,22 +300,25 @@ check_png (void)
   g_auto(GStrv) env = g_get_environ ();
   env = g_environ_unsetenv (env, "DISPLAY");
   env = g_environ_unsetenv (env, "WAYLAND_DISPLAY");
-  const char *png = "target/gui/test-preview.png";
-  char *argv[] = {"target/gui/elanpress-enroll-gui", "--demo-render", (char *) png, NULL};
-  int status;
-  g_assert_true (g_spawn_sync (NULL, argv, env, 0, NULL, NULL, NULL, NULL, &status, &error));
-  g_assert_no_error (error);
-  g_assert_true (g_spawn_check_wait_status (status, &error));
-  g_assert_no_error (error);
-  g_autofree char *bytes = NULL;
-  gsize len;
-  g_assert_true (g_file_get_contents (png, &bytes, &len, &error));
-  g_assert_no_error (error);
-  g_assert_cmpuint (len, >, 1024);
-  g_assert_cmpmem (bytes, 8, "\x89PNG\r\n\x1a\n", 8);
-  g_assert_cmpuint (GUINT32_FROM_BE (*(guint32 *) (bytes + 16)), ==, 640);
-  g_assert_cmpuint (GUINT32_FROM_BE (*(guint32 *) (bytes + 20)), ==, 520);
-  g_assert_cmpint (unlink (png), ==, 0);
+  const char *modes[] = {"--demo-render", "--demo-render-retry", "--demo-render-complete"};
+  for (guint i = 0; i < G_N_ELEMENTS (modes); i++) {
+    const char *png = "target/gui/test-preview.png";
+    char *argv[] = {"target/gui/elanpress-enroll-gui", (char *) modes[i], (char *) png, NULL};
+    int status;
+    g_assert_true (g_spawn_sync (NULL, argv, env, 0, NULL, NULL, NULL, NULL, &status, &error));
+    g_assert_no_error (error);
+    g_assert_true (g_spawn_check_wait_status (status, &error));
+    g_assert_no_error (error);
+    g_autofree char *bytes = NULL;
+    gsize len;
+    g_assert_true (g_file_get_contents (png, &bytes, &len, &error));
+    g_assert_no_error (error);
+    g_assert_cmpuint (len, >, 1024);
+    g_assert_cmpmem (bytes, 8, "\x89PNG\r\n\x1a\n", 8);
+    g_assert_cmpuint (GUINT32_FROM_BE (*(guint32 *) (bytes + 16)), ==, 640);
+    g_assert_cmpuint (GUINT32_FROM_BE (*(guint32 *) (bytes + 20)), ==, 520);
+    g_assert_cmpint (unlink (png), ==, 0);
+  }
 }
 
 int

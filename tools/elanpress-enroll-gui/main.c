@@ -153,8 +153,8 @@ enrolled_cb (GObject *source, GAsyncResult *result, gpointer user_data)
   a->state.phase = GUI_PHASE_ENROLL_COMPLETE;
   a->state.finger_prompt = GUI_FINGER_NONE;
   a->state.next_guidance = GUI_GUIDANCE_COMPLETE;
-  g_strlcpy (a->state.headline, "Your fingerprint is ready", sizeof a->state.headline);
-  g_strlcpy (a->state.detail, "Saved privately. Select Test Verify to try a single press.", sizeof a->state.detail);
+  g_strlcpy (a->state.headline, "All set! Fingerprint enrolled", sizeof a->state.headline);
+  g_strlcpy (a->state.detail, "Click Test Verify below to try unlocking", sizeof a->state.detail);
   redraw (a);
 }
 
@@ -201,7 +201,7 @@ verified_cb (GObject *source, GAsyncResult *result, gpointer user_data)
   a->state.retry_active = FALSE;
   a->state.finger_prompt = GUI_FINGER_NONE;
   a->state.next_guidance = matched ? GUI_GUIDANCE_COMPLETE : GUI_GUIDANCE_CENTER;
-  g_strlcpy (a->state.headline, matched ? "Fingerprint recognized" : "Fingerprint not recognized", sizeof a->state.headline);
+  g_strlcpy (a->state.headline, matched ? "Matched!" : "Not recognized — try again", sizeof a->state.headline);
   g_strlcpy (a->state.detail, "Isolated test only. Select Test Verify to try again; no system unlock occurs.", sizeof a->state.detail);
   redraw (a);
 }
@@ -415,15 +415,16 @@ activate_cb (GtkApplication *application, gpointer user_data)
 int
 main (int argc, char **argv)
 {
-  g_autofree char *finger_name = NULL, *storage = NULL, *demo_png = NULL, *demo_retry_png = NULL;
+  g_autofree char *finger_name = NULL, *storage = NULL, *demo_png = NULL, *demo_retry_png = NULL, *demo_complete_png = NULL;
   gboolean verify = FALSE, demo_window = FALSE;
   g_autoptr(GError) error = NULL;
   GOptionEntry options[] = {
     {"finger", 0, 0, G_OPTION_ARG_STRING, &finger_name, "Finger: left/right-thumb/index/middle/ring/little (default right-middle)", "NAME"},
     {"storage", 0, 0, G_OPTION_ARG_FILENAME, &storage, "Private variant dictionary (default private/gui-enroll/test-storage.variant)", "PATH"},
     {"verify", 0, 0, G_OPTION_ARG_NONE, &verify, "Test a saved print without system authentication", NULL},
-    {"demo-render", 0, 0, G_OPTION_ARG_FILENAME, &demo_png, "Render synthetic 8/12 PNG without GTK display or USB", "PNG_PATH"},
+    {"demo-render", 0, 0, G_OPTION_ARG_FILENAME, &demo_png, "Render synthetic 7/12 PNG without GTK display or USB", "PNG_PATH"},
     {"demo-render-retry", 0, 0, G_OPTION_ARG_FILENAME, &demo_retry_png, "Render synthetic retry PNG without GTK display or USB", "PNG_PATH"},
+    {"demo-render-complete", 0, 0, G_OPTION_ARG_FILENAME, &demo_complete_png, "Render synthetic completed PNG without GTK display or USB", "PNG_PATH"},
     {"demo-window", 0, 0, G_OPTION_ARG_NONE, &demo_window, "Simulated enrollment window; no USB or storage access", NULL},
     {NULL, 0, 0, 0, NULL, NULL, NULL}
   };
@@ -433,9 +434,9 @@ main (int argc, char **argv)
     g_printerr ("%s\n", error->message);
     return 2;
   }
-  if (argc != 1 || ((!!demo_png + !!demo_retry_png + !!demo_window) > 1) ||
-      (verify && (demo_png || demo_retry_png || demo_window))) {
-    g_printerr ("Choose enrollment, --verify, --demo-render PNG, --demo-render-retry PNG, or --demo-window. See --help.\n");
+  if (argc != 1 || ((!!demo_png + !!demo_retry_png + !!demo_complete_png + !!demo_window) > 1) ||
+      (verify && (demo_png || demo_retry_png || demo_complete_png || demo_window))) {
+    g_printerr ("Choose enrollment, --verify, --demo-render[-retry|-complete] PNG, or --demo-window. See --help.\n");
     return 2;
   }
   if (geteuid () == 0) {
@@ -462,14 +463,17 @@ main (int argc, char **argv)
   App a = {.storage = storage, .finger_name = finger_name, .finger = finger,
            .demo = demo_window, .verify_first = verify};
   gui_state_init (&a.state, finger_name, 12);
-  if (demo_png || demo_retry_png) {
-    gui_demo_state (&a.state, finger_name, 8);
+  if (demo_png || demo_retry_png || demo_complete_png) {
+    gui_demo_state (&a.state, finger_name, demo_complete_png ? 12 : 7);
     if (demo_retry_png) {
-      gui_state_apply_retry_message (&a.state,
-        "Same area already scanned — lift fully, shift ~2mm or tilt slightly [guidance=down-right reason=duplicate]");
+      static const char *const tokens[] = {"center", "up", "up-right", "right", "down-right", "down", "down-left", "left", "up-left"};
+      g_autofree char *message = g_strdup_printf (
+        "Same exact spot — shift slightly or tilt finger [guidance=%s reason=duplicate]",
+        tokens[MIN ((guint) a.state.next_guidance, 8u)]);
+      gui_state_apply_retry_message (&a.state, message);
       gui_state_apply_finger_status (&a.state, FP_FINGER_STATUS_NEEDED);
     }
-    cairo_status_t status = gui_render_to_png (demo_png ? demo_png : demo_retry_png, 640, 520, &a.state);
+    cairo_status_t status = gui_render_to_png (demo_png ? demo_png : demo_retry_png ? demo_retry_png : demo_complete_png, 640, 520, &a.state);
     if (status != CAIRO_STATUS_SUCCESS)
       g_printerr ("PNG render failed: %s\n", cairo_status_to_string (status));
     return status == CAIRO_STATUS_SUCCESS ? 0 : 1;

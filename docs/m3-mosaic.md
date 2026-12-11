@@ -9,31 +9,36 @@ this revision accessed no physical USB or system authentication.
 
 Latest numerical run (`private/m3-mosaic-eval.txt`, mode 0600):
 
-- Fifteen-patch codec: **132,067 bytes**, decode + all gallery precomputation
-  **33.466 ms** (2.231 ms/patch); construction + encoding 33.359 ms.
-- Maximum absolute **winning gallery score** difference, original f32 evidence
-  versus decoded gallery: **0.002961665**, below 0.005. All **50/50 decisions
-  identical**: B genuine 10/10; real C 0/10; mirror/vertical/180° negatives 0/30.
-- Sequential A enrollment: **9 accepted from 15 presses**, target **12** (previously
-  8 accepted, target 15). **3 duplicate + 3 connectivity retries, 0 quality retries**.
-  The gain is only one scan, not a demonstrated large improvement; **9/12 is not
-  completed**. Coverage **1267/3840 cells (32.995%)**. Injected quality-passing C28
-  is rejected
-  by connectivity at **0.324548423**, without changing coverage or accepted count.
-- Serialized connected nine-patch `EPTPL001` template: **79,249 bytes**; construction +
-  serialization **21.703 ms**, deserialize + precompute **20.733 ms**.
-- Connected-template B TAR **9/10** (B22 rejects); real C FAR **0/10**; each of
-  mirrored B, vertically flipped B and 180° B **0/10**. These are development
-  observations, not independent identities or deployment FAR estimates.
-- Four-worker B verification mean **32.052 ms**; raw steady selection + extraction
-  + verification mean **36.467 ms**, excluding acquisition. Timings are load-sensitive.
-- Genuine consistent-neighbor counts, sorted: `[0,2,2,4,5,5,5,6,6,7]`; real C all
-  zero. Mirror negatives have eight zeros, one one and one two; other transforms all zero.
-  Thus consistency is useful diagnostic evidence, **not an authorization bonus**.
+- Sequential **A1..A15**: **12/12 Completed at A13**; **0 quality, 0 overlap,
+  1 exact-duplicate retry** (A10). A14/A15 are non-mutating completed feeds.
+  Coverage **1373/3840 cells (35.7552%)**; enrollment processing 572.476 ms total,
+  excluding acquisition. Disconnected A6 is accepted at its guided nominal zone.
+- Completed 12-patch **EPTPL001: 105,658 bytes**; construct/serialize **24.774 ms**,
+  deserialize/precompute **25.396 ms**. All verification below uses the decoded
+  completed template, not the separate fifteen-patch fidelity gallery.
 
-A's existing sequence is not guided center-outward acquisition. Missing connected
-coverage still loses one B press. More independent guided data is needed before
-hardware integration; the earlier A14/cropped-gallery limitations remain.
+| Probes | Accepted | Score range | Mean / median / max verify ms (4 workers) |
+|---|---:|---|---|
+| B genuine | **10/10** | 0.831937850–0.898153543 | 33.381 / 30.569 / 40.177 |
+| C real impostor | **0/10** | 0–0.501089394 | 23.667 / 25.726 / 35.260 |
+| MirrorB | **0/10** | 0.358275980–0.631022513 | 34.307 / 33.824 / 41.434 |
+| VFlipB | **0/10** | 0.192238569–0.453682333 | 33.351 / 31.466 / 39.469 |
+| Rot180B | **0/10** | 0.230105281–0.377870947 | 33.254 / 31.163 / 37.872 |
+
+- **0/40 combined false accepts**; `min_genuine=0.831937850`,
+  `max_impostor=0.631022513`, **gap=0.200915337**. Genuine margin above 0.70:
+  0.131937850; negative margin below 0.70: 0.068977487.
+- B raw steady selection/extraction + verification mean **35.162 ms** (no acquisition).
+  Timings are load-sensitive. B diagnostic neighbor counts sorted:
+  `[2,2,3,4,5,5,6,6,7,7]`; they do not authorize anything.
+- Fifteen-patch codec fidelity: **132,067 bytes**, construct/encode 33.541 ms,
+  decode/precompute 31.303 ms; maximum winning score delta **0.002961665**,
+  **50/50 decisions identical**, B 10/10, negatives 0/40.
+
+**Matcher code and verification are unchanged**: full 2D BLPOC + fine detail +
+tangent + anisotropic uniqueness, strictly `score > 0.70` against every patch.
+These inspected development sessions do not establish population FAR, independent
+validation or production readiness. No physical sensor was accessed.
 
 ## Codec (`template.rs`)
 
@@ -89,24 +94,40 @@ ablations still false-accept and are never used for authorization.
 
 `ProcessedFrame` aliases the existing `RidgeImage`; `process_record` and
 `feed_raw_sequence` share steady-five-frame fusion. Defaults: **target 12**, max 20,
-contact >=2200 **and** fraction >=0.28, coherence >=0.55, contrast >=100,
-connectivity **strictly >0.70**, novelty >=**0.06** (config floor 0.05). Quality and
-connectivity floors remain strict. The first **three** connected quality-passing
-scans reinforce the core; only near-identical repeats are rejected there
-(novelty <0.02 AND angle difference <3° AND pose distance <4 px to an existing scan).
-Expansion accepts spatial novelty OR minimum angle difference to **all** existing
-patches >=10°; neither bypasses connectivity. Rust target/max are configurable
-through 32; C target remains 1..20 with unchanged signatures.
+contact **>=1800** AND fraction **>=0.23**, coherence **>=0.50**, contrast **>=80**.
+Configuration validation uses those exact lower floors. Rust target/max remain
+configurable through 32; C target remains 1..20 with unchanged signatures.
 
-The first quality-passing press anchors at zero. Every later accepted patch must
-match an existing patch above the connectivity gate. Masks are projected into an
-80x48 grid, 4 px/cell, x in [-160,160), y in [-96,96). Novelty is newly covered
-cells divided by that press's projected in-canvas cells. Retries never stamp masks
-or enter the gallery. Reports, including C `canvas_*`, retain the last **accepted**
-pose on every retry (zero before the anchor), never a failed match pose.
-Completion requires accepted count >= target; further feeds
-do not modify the template. Partial nonempty export supports offline diagnosis;
-a driver must require `Completed` before persisting a normal enrollment.
+The first quality-passing press anchors at `(0,0,0)`. Subsequent clean presses
+always compare against the gallery, but **do not require overlap**:
+
+- **Score >0.70**: compose the true matcher pose relative to the winning parent.
+  Reject only when **all** hold: at least two patches already exist, score **>0.86**,
+  projected novelty **<0.04**, minimum angle difference **<8°**, and minimum center
+  distance **<8 px**. The second press may reinforce even the identical anchor.
+- **Score <=0.70**: accept immediately, stamp the mask at the current guidance
+  zone's nominal canvas pose, and retain that patch in the gallery. Future presses
+  overlapping it compose against that stored parent. Nominal `(x,y,0)` offsets:
+  Center `(0,0)`, Up `(0,-42)`, UpRight `(55,-34)`, Right `(75,0)`,
+  DownRight `(55,34)`, Down `(0,42)`, DownLeft `(-55,34)`, Left `(-75,0)`,
+  UpLeft `(-55,-34)`. These are **visual placement hints, not measured alignment**.
+
+`connect_score_min`, `min_novel_ratio` and `reinforcement_patches` remain accepted
+Rust configuration fields for source compatibility, but do not restore the old
+blocking gates; stitching and duplicate detection use the rules above. C ABI v2
+and `RetryNeedOverlap` stay unchanged; guided enrollment no longer emits it.
+
+Masks project into an 80×48 grid, 4 px/cell, x in [-160,160), y in [-96,96).
+Novelty is newly covered cells divided by the press's in-canvas cells. Retries
+never stamp masks or enter the gallery, and reports retain the last accepted pose
+(zero before anchor). Completion requires accepted count >= target; further feeds
+are immutable. Partial export remains diagnostic; drivers persist only Completed.
+
+**Enrollment trusts quality, not finger identity.** A clean different finger can
+also enroll; the caller/user must present the same finger throughout a trusted
+enrollment. The old C28 injection/rejection expectation is intentionally removed
+from the sequential A benchmark, not silently included in its genuine gallery.
+Verification still rejects impostors against a genuinely enrolled gallery.
 
 Coordinates are centered pixel units, x right, y down; positive angles clockwise.
 Matcher relative pose maps probe into reference. Composition is
@@ -119,14 +140,12 @@ Cells contain saturating u8 patch counts. Sector order is Center,N,NE,E,SE,S,SW,
 center is |x|<40, |y|<20, outer cells use eight angular sectors. Fill ratios use the
 cells inside a realistic centered ellipse (radii 120×72 px), not empty far-away
 corners. `progress` still counts the full grid; stage progress is accepted/target.
-Guidance prefers Center until three patches, then the least-filled adjacent
-uncovered zone, with a 0.10 N/S fill penalty and deterministic E/W/diagonal ties
-to build a wide connected base before extreme N/S.
-The step result overrides guidance to Center for quality/overlap retries (press
-firmly / return to scanned territory); `snapshot()` gives the long-term outward
-coverage plan. **Guidance is the target uncovered area on the finger map, NOT a
-physical finger-slide command**; physical motion may be inverted. Render target
-zones rather than motion arrows.
+Guidance is Center while accepted <3, then the **least-filled outer zone**
+(`sector_fill[1..9]`, deterministic zone-order ties), without adjacency restrictions
+or tip/pad penalties. At target, guidance is Complete. Quality retries suggest
+Center; duplicate retries retain the outward target. Stage count and coverage are
+separate: guided coverage is illustrative when patches are disconnected, not a
+physical reconstruction. No physical slide arrows are implied.
 
 Verification compares **all** patches. `matched` is always `best_score > 0.70`;
 quality_ok reports the matcher contact-support gate (>=1800), not enrollment
@@ -162,7 +181,7 @@ RetryNeedOverlap=3, RetryMoveFinger=4.
   `FpPrint` GVariant or arrange a destroy callback respecting that contract.
   A decoded handle owns its reconstruction independently of the source buffer.
 
-The C test covers anchor, duplicate/quality/impostor retries, a shifted+rotated
+The C test covers anchor, reinforcement, disconnected acceptance, quality retries, a shifted+rotated
 neighbor, completion, heatmap/pose, corrupted and truncated blobs, independent
 ownership, genuine/impostor/mirror verification, null/length/capacity errors and
 all frees. This is the boundary for a thin driver/UI, not their implementation.
@@ -190,13 +209,13 @@ cargo run --release --offline -p elanpress-bench -- eval private/raw-dataset \
   > private/m3-m2-regression.txt
 ```
 
-**57 tests passed**: 35 core, 20 capture unit, one capture offline CLI, one bench,
+**58 tests passed**: 36 core, 20 capture unit, one capture offline CLI, one bench,
 plus doc tests. CRC vectors, truncations, correctly CRC-sealed semantic corruption,
 bounded hostile bytes, roundtrip/idempotence, canonical geometry fidelity, pose
-sign/composition, cell translation/guidance, three-scan reinforcement, angular
-expansion, retry pose retention, gates, immutable completion and
+sign/composition, cell translation/guidance, three-scan reinforcement, exact duplicates, disconnected placement and subsequent
+stitching, exact quality floors, retry pose retention, immutable completion and
 contradictory-pose consistency are covered. Clippy/fmt/header comparison and both
 C profiles pass. Additional C ASan/UBSan run with leak detection passed
 (`private/m3-sanitizers.txt`); Rust code was not sanitizer-instrumented, so this
-is not a formal proof of arbitrary-caller memory safety. Full verification log:
-`private/m3-verification.txt` (0600). No images or template blobs were written.
+is not a formal proof of arbitrary-caller memory safety. Current logs: `private/hello-{rust-tests,core-checks,driver-build,gui-build}.txt`
+(0600). No images or template blobs were written.

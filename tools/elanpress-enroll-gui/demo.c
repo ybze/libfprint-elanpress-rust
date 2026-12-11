@@ -25,7 +25,7 @@ gui_demo_progress (guint stage)
       for (guint k = 0; k < stage; k++) {
         double a = poses[k][2] * G_PI / 180, dx = px - poses[k][0], dy = py - poses[k][1];
         double u = cos (a) * dx + sin (a) * dy, v = -sin (a) * dx + cos (a) * dy;
-        if (u * u / (75 * 75) + v * v / (26 * 26) < 1)
+        if (u * u / (45 * 45) + v * v / (18 * 18) < 1)
           count++;
       }
       guint zone = fabs (px) < 40 && fabs (py) < 20 ? 0 :
@@ -38,10 +38,14 @@ gui_demo_progress (guint stage)
     }
   for (guint i = 0; i < 9; i++)
     fill[i] = (double) covered[i] / MAX (1, total[i]);
+  guint guidance = GUI_GUIDANCE_UP;
+  for (guint i = 2; i < 9; i++)
+    if (fill[i] < fill[guidance])
+      guidance = i;
   const double *last = poses[stage - 1];
   GVariant *telemetry = g_variant_new ("(uuuyddd(ddddddddd))", stage == 12 ? 1u : 0u, stage, 12u,
                                       (guchar) (stage == 12 ? GUI_GUIDANCE_COMPLETE :
-                                                stage < 3 ? GUI_GUIDANCE_CENTER : GUI_GUIDANCE_DOWN_RIGHT),
+                                                stage < 3 ? GUI_GUIDANCE_CENTER : guidance),
                                       last[0], last[1], last[2], fill[0], fill[1], fill[2], fill[3],
                                       fill[4], fill[5], fill[6], fill[7], fill[8]);
   FpPrint *print = g_object_ref_sink (g_object_new (FP_TYPE_PRINT, "driver", "elanpress",
@@ -60,7 +64,7 @@ gui_demo_state (GuiState *s, const char *finger_name, guint stage)
   if (stage >= 12) {
     s->phase = GUI_PHASE_ENROLL_COMPLETE;
     s->finger_prompt = GUI_FINGER_NONE;
-    g_strlcpy (s->headline, "Your fingerprint is ready (demo)", sizeof s->headline);
-    g_strlcpy (s->detail, "Simulation only. Nothing captured or saved; try Test Verify.", sizeof s->detail);
+    g_strlcpy (s->headline, "All set! Fingerprint enrolled", sizeof s->headline);
+    g_strlcpy (s->detail, "Click Test Verify below to try unlocking", sizeof s->detail);
   }
 }

@@ -68,8 +68,8 @@ heatmap (cairo_t *cr, const GuiState *s)
   }
   cairo_surface_mark_dirty (heat);
   cairo_save (cr);
-  cairo_translate (cr, -120, -72);
-  cairo_scale (cr, 3, 3);
+  cairo_translate (cr, -94, -133);
+  cairo_scale (cr, 188. / 80, 266. / 48);
   cairo_set_source_surface (cr, heat, 0, 0);
   cairo_pattern_set_filter (cairo_get_source (cr), CAIRO_FILTER_BILINEAR);
   cairo_pattern_set_extend (cairo_get_source (cr), CAIRO_EXTEND_PAD);
@@ -79,137 +79,110 @@ heatmap (cairo_t *cr, const GuiState *s)
   cairo_surface_destroy (heat);
 }
 
+/* All nine regions are parts of the same fingertip, never compass controls. */
 static void
-finger (cairo_t *cr, const GuiState *s)
+oval (cairo_t *cr, double rx, double ry)
 {
-  rounded (cr, -126, -88, 252, 176, 78);
-  color (cr, 0x101e30, 1);
-  cairo_fill_preserve (cr);
-  color (cr, 0x64748b, .65);
-  cairo_set_line_width (cr, 1.2);
-  cairo_stroke (cr);
   cairo_save (cr);
-  rounded (cr, -125, -87, 250, 174, 77);
-  cairo_clip (cr);
-  for (int i = 0; i < 12; i++) {
-    cairo_save (cr);
-    cairo_scale (cr, 1.38, 1);
-    cairo_arc (cr, 0, 0, 12 + i * 7, .15, 2 * PI - .15);
-    color (cr, 0x71869e, .18);
-    cairo_set_line_width (cr, .8);
-    cairo_stroke (cr);
-    cairo_restore (cr);
-  }
-  cairo_restore (cr); /* Clip only decorative ridges, NEVER telemetry/pose. */
-  rounded (cr, -120, -72, 240, 144, 0);
-  color (cr, 0x64748b, .35);
-  cairo_set_line_width (cr, 1);
-  cairo_stroke (cr);
-  heatmap (cr, s);
-  if (s->has_last_pose) {
-    cairo_save (cr);
-    cairo_scale (cr, .75, .75);
-    cairo_translate (cr, s->last_x, s->last_y);
-    cairo_rotate (cr, s->last_angle_deg * PI / 180);
-    rounded (cr, -75, -26, 150, 52, 5);
-    color (cr, 0x67e8f9, .15);
-    cairo_fill_preserve (cr);
-    color (cr, 0xa5f3fc, .95);
-    cairo_set_line_width (cr, 1.6);
-    cairo_stroke (cr);
-    cairo_restore (cr);
-  }
+  cairo_scale (cr, rx, ry);
+  cairo_arc (cr, 0, 0, 1, 0, 2 * PI);
+  cairo_restore (cr);
 }
 
 static void
-coverage (cairo_t *cr, const GuiState *s, guint accent)
+region_clip (cairo_t *cr, guint zone)
 {
-  static const char *const compass[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
-  for (guint i = 1; i < 9; i++) {
-    double a = -PI / 2 + (i - 1) * PI / 4;
-    double fill = CLAMP (s->sector_fill[i], 0., 1.);
-    cairo_set_line_width (cr, 9);
-    cairo_arc (cr, 0, 0, 126, a - .30, a + .30);
-    color (cr, 0x334155, .65);
-    cairo_stroke (cr);
-    cairo_set_line_width (cr, 16);
-    cairo_arc (cr, 0, 0, 126, a - .30, a + .30);
-    color (cr, 0x2dd4bf, fill * .16);
-    cairo_stroke (cr);
-    cairo_set_line_width (cr, 7);
-    cairo_arc (cr, 0, 0, 126, a - .30, a + .30);
-    color (cr, 0x2dd4bf, .08 + fill * .85);
-    cairo_stroke (cr);
-    if (fill > 0) {
-      cairo_set_line_width (cr, 1.4);
-      cairo_arc (cr, 0, 0, 133, a - .30, a - .30 + .60 * fill);
-      color (cr, 0x99f6e4, .8);
-      cairo_stroke (cr);
-    }
-    text (cr, cos (a) * 160 - 12, sin (a) * 156 - 7, 30, compass[i - 1], 10, TRUE, 0x94a3b8);
+  if (zone == 0) {
+    oval (cr, 30, 38);
+  } else {
+    /* Remove the core first, then clip to the anatomical outer wedge. */
+    cairo_rectangle (cr, -200, -200, 400, 400);
+    oval (cr, 30, 38);
+    cairo_set_fill_rule (cr, CAIRO_FILL_RULE_EVEN_ODD);
+    cairo_clip (cr);
+    cairo_set_fill_rule (cr, CAIRO_FILL_RULE_WINDING);
+    double a = -PI / 2 + (zone - 1) * PI / 4;
+    cairo_save (cr);
+    cairo_scale (cr, 94, 133);
+    cairo_move_to (cr, 0, 0);
+    cairo_arc (cr, 0, 0, 2, a - PI / 8, a + PI / 8);
+    cairo_close_path (cr);
+    cairo_restore (cr);
   }
-  /* Center is the ninth zone, visible independently of the outer sectors. */
-  cairo_arc (cr, 0, 0, 23, 0, 2 * PI);
-  color (cr, 0x2dd4bf, .10 + .25 * CLAMP (s->sector_fill[0], 0., 1.));
-  cairo_fill_preserve (cr);
-  color (cr, 0x5eead4, .6);
-  cairo_set_line_width (cr, 1.5);
+  cairo_clip (cr);
+  cairo_set_fill_rule (cr, CAIRO_FILL_RULE_WINDING);
+}
+
+static void
+ridges (cairo_t *cr, guint rgb, double alpha, double width)
+{
+  color (cr, rgb, alpha);
+  cairo_set_line_width (cr, width);
+  cairo_set_line_cap (cr, CAIRO_LINE_CAP_ROUND);
+  for (int i = 0; i < 11; i++) {
+    double rx = 8 + i * 8.5, ry = 12 + i * 11.6;
+    cairo_move_to (cr, -rx * .72, 12 + ry * .90);
+    cairo_curve_to (cr, -rx * 1.1, 12 + ry * .15, -rx, 12 - ry * .9, -rx * .22, 12 - ry);
+    cairo_curve_to (cr, rx * .9, 12 - ry * 1.12, rx * 1.1, 12 - ry * .1, rx * .62, 12 + ry * .86);
+    if (i >= 2)
+      cairo_curve_to (cr, rx * .38, 12 + ry * 1.05, -rx * .42, 12 + ry * 1.08, -rx * .72, 12 + ry * .90);
+  }
   cairo_stroke (cr);
-  if (s->sector_fill[0] > 0) {
-    cairo_arc (cr, 0, 0, 27, -PI / 2, -PI / 2 + 2 * PI * CLAMP (s->sector_fill[0], 0., 1.));
-    cairo_stroke (cr);
+}
+
+static void
+finger (cairo_t *cr, const GuiState *s, guint accent)
+{
+  gboolean success = s->phase == GUI_PHASE_ENROLL_COMPLETE || s->phase == GUI_PHASE_VERIFY_MATCH;
+  gboolean failed = s->phase == GUI_PHASE_VERIFY_NO_MATCH || s->phase == GUI_PHASE_ERROR;
+  cairo_save (cr);
+  oval (cr, 94, 133);
+  cairo_clip (cr);
+  color (cr, 0x101e30, 1);
+  cairo_paint (cr);
+  cairo_push_group (cr);
+  heatmap (cr, s);
+  cairo_pop_group_to_source (cr);
+  cairo_paint_with_alpha (cr, .22);
+  ridges (cr, 0x334155, 1, 2.6);
+  for (guint z = 0; z < 9; z++) {
+    double fill = CLAMP (s->sector_fill[z], 0., 1.);
+    cairo_save (cr);
+    region_clip (cr, z);
+    if (success || failed || fill > 0) {
+      guint rgb = success ? 0x10b981 : failed ? 0xfb7185 : z == 0 ? 0x10b981 : 0x22d3ee;
+      double light = success || failed ? 1 : MIN (1., fill * 1.6);
+      ridges (cr, rgb, light * .07, 14);
+      ridges (cr, rgb, light * .16, 7);
+      ridges (cr, rgb, light, 2.8);
+    }
+    if (!success && !failed && z == (guint) s->next_guidance) {
+      double pulse = .5 + .5 * sin (g_get_monotonic_time () / 450000.);
+      double a = -PI / 2 + (z - 1.) * PI / 4;
+      double x = z ? 66 * cos (a) : 0, y = z ? 94 * sin (a) : 0;
+      cairo_pattern_t *halo = cairo_pattern_create_radial (x, y, 2, x, y, 63);
+      guint rgb = s->retry_active ? 0xfbbf24 : 0x38bdf8;
+      double r = ((rgb >> 16) & 255) / 255., g = ((rgb >> 8) & 255) / 255., b = (rgb & 255) / 255.;
+      cairo_pattern_add_color_stop_rgba (halo, 0, r, g, b, .25 + pulse * .18);
+      cairo_pattern_add_color_stop_rgba (halo, 1, r, g, b, 0);
+      cairo_set_source (cr, halo);
+      cairo_paint (cr);
+      cairo_pattern_destroy (halo);
+      ridges (cr, accent, .12 + pulse * .10, 9);
+      ridges (cr, accent, .50 + pulse * .3, 2.8);
+    }
+    cairo_restore (cr);
   }
-  if (s->phase == GUI_PHASE_VERIFY_MATCH || s->next_guidance == GUI_GUIDANCE_COMPLETE) {
-    cairo_arc (cr, 84, -70, 22, 0, 2 * PI);
+  cairo_restore (cr);
+  if (success) {
+    cairo_arc (cr, 85, 96, 22, 0, 2 * PI);
     color (cr, 0x059669, 1);
     cairo_fill (cr);
     color (cr, 0xecfdf5, 1);
     cairo_set_line_width (cr, 3);
-    cairo_move_to (cr, 74, -70);
-    cairo_line_to (cr, 81, -63);
-    cairo_line_to (cr, 95, -78);
-    cairo_stroke (cr);
-  }
-  if (s->phase == GUI_PHASE_VERIFY_NO_MATCH || s->phase == GUI_PHASE_ERROR || s->retry_border) {
-    cairo_arc (cr, 0, 0, 138, 0, 2 * PI);
-    color (cr, accent, .8);
-    cairo_set_line_width (cr, 2);
-    cairo_stroke (cr);
-  }
-  /* Retry feedback must NEVER hide the target uncovered map zone. */
-  if (s->next_guidance == GUI_GUIDANCE_CENTER) {
-    /* Animation uses only monotonic time, leaving GuiState GTK-free. */
-    double pulse = .5 + .5 * sin (g_get_monotonic_time () / 450000.);
-    cairo_arc (cr, 0, 0, 32 + 5 * pulse, 0, 2 * PI);
-    color (cr, accent, .35 + .4 * pulse);
-    cairo_set_line_width (cr, 2);
-    cairo_stroke (cr);
-  } else if (s->next_guidance <= GUI_GUIDANCE_UP_LEFT) {
-    double a = -PI / 2 + (s->next_guidance - 1) * PI / 4;
-    cairo_arc (cr, 0, 0, 138, a - .27, a + .27);
-    color (cr, accent, .12);
-    cairo_set_line_width (cr, 13);
-    cairo_stroke (cr);
-    cairo_arc (cr, 0, 0, 138, a - .27, a + .27);
-    color (cr, accent, 1);
-    cairo_set_line_width (cr, 2.5);
-    cairo_stroke (cr);
-    cairo_save (cr);
-    cairo_rotate (cr, a);
-    /* A zone marker, not an outward physical-motion arrow. */
-    cairo_arc (cr, 112, 0, 3.5, 0, 2 * PI);
-    cairo_fill (cr);
-    cairo_move_to (cr, 127, -4);
-    cairo_line_to (cr, 121, 0);
-    cairo_line_to (cr, 127, 4);
-    cairo_stroke (cr);
-    cairo_restore (cr);
-  }
-  double age = (g_get_monotonic_time () - s->feedback_us) / 1000000.;
-  if (s->feedback_us && age >= 0 && age < .65) {
-    cairo_arc (cr, 0, 0, 139 + 10 * age / .65, 0, 2 * PI);
-    color (cr, accent, (1 - age / .65) * .8);
-    cairo_set_line_width (cr, 3);
+    cairo_move_to (cr, 75, 96);
+    cairo_line_to (cr, 82, 103);
+    cairo_line_to (cr, 96, 88);
     cairo_stroke (cr);
   }
 }
@@ -218,7 +191,8 @@ void
 gui_render_canvas (cairo_t *cr, int width, int height, const GuiState *s)
 {
   double scale = MIN (width / 640., height / 520.);
-  guint accent = s->phase == GUI_PHASE_ERROR || s->phase == GUI_PHASE_VERIFY_NO_MATCH ? 0xfb7185 :
+  guint accent = s->phase == GUI_PHASE_ENROLL_COMPLETE || s->phase == GUI_PHASE_VERIFY_MATCH ? 0x10b981 :
+                 s->phase == GUI_PHASE_ERROR || s->phase == GUI_PHASE_VERIFY_NO_MATCH ? 0xfb7185 :
                  s->retry_active ? 0xfbbf24 : 0x22d3ee;
   char progress[80];
   const char *pill = "CONNECTING";
@@ -239,11 +213,9 @@ gui_render_canvas (cairo_t *cr, int width, int height, const GuiState *s)
   text (cr, 490, 32, 112, "ISOLATED TEST", 11, TRUE, 0x5eead4);
   cairo_save (cr);
   cairo_translate (cr, 320, 225);
-  finger (cr, s);
-  coverage (cr, s, accent);
+  finger (cr, s, accent);
   cairo_restore (cr);
-  text (cr, 32, 365, 175, "80 x 48 coverage map", 11, FALSE, 0x64748b);
-  text (cr, 423, 365, 185, "Outline = last accepted scan", 11, FALSE, 0x94a3b8);
+  text (cr, 32, 365, 576, "Lift between taps · Let the glowing ridges guide you", 11, FALSE, 0x94a3b8);
   rounded (cr, 28, 390, 584, 114, 12);
   color (cr, 0x1e293b, 1);
   cairo_fill (cr);

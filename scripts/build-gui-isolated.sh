@@ -41,10 +41,11 @@ done
 # Explicitly run without either display variable; output is SYNTHETIC ONLY.
 env -u DISPLAY -u WAYLAND_DISPLAY target/gui/elanpress-enroll-gui --demo-render target/gui/demo-preview.png
 env -u DISPLAY -u WAYLAND_DISPLAY target/gui/elanpress-enroll-gui --demo-render-retry target/gui/demo-retry-preview.png
+env -u DISPLAY -u WAYLAND_DISPLAY target/gui/elanpress-enroll-gui --demo-render-complete target/gui/demo-complete-preview.png
 python3 - <<'PY'
 from pathlib import Path
 import struct
-for p in (Path('target/gui/demo-preview.png'), Path('target/gui/demo-retry-preview.png')):
+for p in (Path('target/gui/demo-preview.png'), Path('target/gui/demo-retry-preview.png'), Path('target/gui/demo-complete-preview.png')):
     b = p.read_bytes()
     assert len(b) > 1024 and b[:8] == b'\x89PNG\r\n\x1a\n'
     assert struct.unpack('>II', b[16:24]) == (640, 520)

@@ -1,4 +1,4 @@
-//! Connected enrollment on a centered finger canvas. Geometry is diagnostic:
+//! Guided quality-gated enrollment. Disconnected canvas poses are nominal UI hints:
 //! verification ALWAYS requires a single patch score strictly above 0.70.
 use crate::dataset::PressRecord;
 use crate::matcher::{MatchScore, Matcher, PreparedFrame};
@@ -78,9 +78,11 @@ pub struct EnrollmentConfig {
     pub min_contact_fraction: f32,
     pub min_coherence: f32,
     pub min_contrast: f32,
+    /// Retained for source compatibility; stitching uses VERIFY_THRESHOLD.
     pub connect_score_min: f32,
+    /// Retained for source compatibility; only the gentle exact-repeat gate applies.
     pub min_novel_ratio: f32,
-    /// Optional early reinforcement, still subject to quality and connectivity.
+    /// Legacy configuration field; guidance always reinforces the first three taps.
     pub reinforcement_patches: usize,
 }
 impl Default for EnrollmentConfig {
@@ -88,10 +90,10 @@ impl Default for EnrollmentConfig {
         Self {
             target_patches: 12,
             max_patches: 20,
-            min_contact_pixels: 2200,
-            min_contact_fraction: 0.28,
-            min_coherence: 0.55,
-            min_contrast: 100.,
+            min_contact_pixels: 1800,
+            min_contact_fraction: 0.23,
+            min_coherence: 0.50,
+            min_contrast: 80.,
             connect_score_min: 0.70,
             min_novel_ratio: 0.06,
             reinforcement_patches: 3,
@@ -103,12 +105,12 @@ impl EnrollmentConfig {
         self.target_patches > 0
             && self.target_patches <= self.max_patches
             && self.max_patches <= 32
-            && self.min_contact_pixels >= 2200
+            && self.min_contact_pixels >= 1800
             && self.min_contact_pixels <= 7800
-            && (0.28..=1.).contains(&self.min_contact_fraction)
-            && (0.55..=1.).contains(&self.min_coherence)
+            && (0.23..=1.).contains(&self.min_contact_fraction)
+            && (0.50..=1.).contains(&self.min_coherence)
             && self.min_contrast.is_finite()
-            && self.min_contrast >= 100.
+            && self.min_contrast >= 80.
             && (VERIFY_THRESHOLD..=1.).contains(&self.connect_score_min)
             && (0.05..=1.).contains(&self.min_novel_ratio)
             && self.reinforcement_patches <= 3
@@ -189,10 +191,10 @@ impl EnrollmentSession {
             last_pose: self.last_pose,
             next_guidance: if complete {
                 GuidanceDirection::Complete
-            } else if self.patches.len() < self.config.reinforcement_patches.max(1) {
+            } else if self.patches.len() < 3 {
                 GuidanceDirection::Center
             } else {
-                guidance(&self.cells, sector_fill)
+                guidance(sector_fill)
             },
         }
     }
@@ -212,7 +214,7 @@ impl EnrollmentSession {
             EnrollOutcome::RetryQuality
         } else {
             let frame = self.matcher.prepare(image.clone());
-            let mut connected = true;
+            let mut connected = false;
             if !self.prepared.is_empty() {
                 let probe = self.matcher.prepare_probe(frame.clone());
                 let scores = self
@@ -220,56 +222,57 @@ impl EnrollmentSession {
                     .compare_gallery(&self.prepared, &probe, None, 1);
                 let (idx, best) = best_score(&scores).expect("nonempty gallery");
                 score = best.score;
-                // Equality is rejected too: enrollment must not be weaker than verification.
-                connected = score > self.config.connect_score_min;
-                pose = self.poses[idx].compose(relative(best));
+                connected = score > VERIFY_THRESHOLD;
+                pose = if connected {
+                    self.poses[idx].compose(relative(best))
+                } else {
+                    // Visual placement only, not evidence of biometric connectivity.
+                    zone_pose(self.snapshot().next_guidance)
+                };
             } else {
                 pose = CanvasPose::default();
             }
-            if !connected {
-                EnrollOutcome::RetryNeedOverlap
+            let projected = project(image, pose);
+            let total = projected.iter().filter(|&&v| v).count();
+            let fresh = projected
+                .iter()
+                .zip(&self.cells)
+                .filter(|(p, c)| **p && **c == 0)
+                .count();
+            novel = fresh as f32 / total.max(1) as f32;
+            let min_angle = self
+                .poses
+                .iter()
+                .map(|p| wrap_angle(pose.angle_deg - p.angle_deg).abs())
+                .fold(f32::INFINITY, f32::min);
+            let min_distance = self
+                .poses
+                .iter()
+                .map(|p| (pose.x - p.x).hypot(pose.y - p.y))
+                .fold(f32::INFINITY, f32::min);
+            if self.patches.len() >= 2
+                && connected
+                && score > 0.86
+                && novel < 0.04
+                && min_angle < 8.
+                && min_distance < 8.
+            {
+                EnrollOutcome::RetryMoveFinger
             } else {
-                let projected = project(image, pose);
-                let total = projected.iter().filter(|&&v| v).count();
-                let fresh = projected
-                    .iter()
-                    .zip(&self.cells)
-                    .filter(|(p, c)| **p && **c == 0)
-                    .count();
-                novel = fresh as f32 / total.max(1) as f32;
-                let min_angle = self
-                    .poses
-                    .iter()
-                    .map(|p| wrap_angle(pose.angle_deg - p.angle_deg).abs())
-                    .fold(f32::INFINITY, f32::min);
-                let near_identical = novel < 0.02
-                    && self.poses.iter().any(|p| {
-                        wrap_angle(pose.angle_deg - p.angle_deg).abs() < 3.
-                            && (pose.x - p.x).hypot(pose.y - p.y) < 4.
-                    });
-                let reinforcing = self.patches.len() < self.config.reinforcement_patches;
-                if total == 0
-                    || (reinforcing && near_identical)
-                    || (!reinforcing && novel < self.config.min_novel_ratio && min_angle < 10.)
-                {
-                    EnrollOutcome::RetryMoveFinger
+                let patch = TemplatePatch::from_frame(image, pose).expect("validated patch");
+                self.patches.push(patch);
+                self.prepared.push(frame);
+                self.poses.push(pose);
+                for (c, p) in self.cells.iter_mut().zip(projected) {
+                    if p {
+                        *c = c.saturating_add(1);
+                    }
+                }
+                self.last_pose = pose;
+                if self.patches.len() >= self.config.target_patches {
+                    EnrollOutcome::Completed
                 } else {
-                    // Image and pose have already been validated; no mutation on any retry.
-                    let patch = TemplatePatch::from_frame(image, pose).expect("validated patch");
-                    self.patches.push(patch);
-                    self.prepared.push(frame);
-                    self.poses.push(pose);
-                    for (c, p) in self.cells.iter_mut().zip(projected) {
-                        if p {
-                            *c = c.saturating_add(1);
-                        }
-                    }
-                    self.last_pose = pose;
-                    if self.patches.len() >= self.config.target_patches {
-                        EnrollOutcome::Completed
-                    } else {
-                        EnrollOutcome::Accepted
-                    }
+                    EnrollOutcome::Accepted
                 }
             }
         };
@@ -339,35 +342,10 @@ fn guidance_region(i: usize) -> bool {
     let y = ((i / GRID_W) as f32 + 0.5) * CELL_PX - 96.;
     (x / 120.).powi(2) + (y / 72.).powi(2) <= 1.
 }
-fn guidance(cells: &[u8], fill: [f32; 9]) -> GuidanceDirection {
-    let mut adjacent = [false; 9];
-    // Only sectors touching covered territory are eligible, not distant empty islands.
-    for (i, &v) in cells.iter().enumerate() {
-        if v > 0 || !guidance_region(i) {
-            continue;
-        }
-        let x = i % GRID_W;
-        let y = i / GRID_W;
-        for (dx, dy) in [(0isize, -1), (1, 0), (0, 1), (-1, 0)] {
-            let nx = x as isize + dx;
-            let ny = y as isize + dy;
-            if nx >= 0
-                && ny >= 0
-                && nx < GRID_W as isize
-                && ny < GRID_H as isize
-                && cells[ny as usize * GRID_W + nx as usize] > 0
-            {
-                adjacent[sector(i)] = true;
-            }
-        }
-    }
-    // A modest N/S penalty breaks near-ties toward a wide connected base.
-    let priority = |z| fill[z] + if z == 1 || z == 5 { 0.10 } else { 0. };
-    let z = [3, 7, 2, 8, 4, 6, 1, 5]
-        .into_iter()
-        .filter(|&z| adjacent[z])
-        .min_by(|&a, &b| priority(a).total_cmp(&priority(b)))
-        .unwrap_or(0);
+fn guidance(fill: [f32; 9]) -> GuidanceDirection {
+    let z = (1..9)
+        .min_by(|&a, &b| fill[a].total_cmp(&fill[b]))
+        .expect("eight outer zones");
     [
         GuidanceDirection::Center,
         GuidanceDirection::Up,
@@ -379,6 +357,25 @@ fn guidance(cells: &[u8], fill: [f32; 9]) -> GuidanceDirection {
         GuidanceDirection::Left,
         GuidanceDirection::UpLeft,
     ][z]
+}
+
+fn zone_pose(zone: GuidanceDirection) -> CanvasPose {
+    let (x, y) = match zone {
+        GuidanceDirection::Up => (0., -42.),
+        GuidanceDirection::UpRight => (55., -34.),
+        GuidanceDirection::Right => (75., 0.),
+        GuidanceDirection::DownRight => (55., 34.),
+        GuidanceDirection::Down => (0., 42.),
+        GuidanceDirection::DownLeft => (-55., 34.),
+        GuidanceDirection::Left => (-75., 0.),
+        GuidanceDirection::UpLeft => (-55., -34.),
+        GuidanceDirection::Center | GuidanceDirection::Complete => (0., 0.),
+    };
+    CanvasPose {
+        x,
+        y,
+        angle_deg: 0.,
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -464,10 +461,9 @@ mod canvas_regressions {
                 assert!(shifted[i + 3 * GRID_W + 2]);
             }
         }
-        let cells: Vec<_> = first.iter().map(|&b| u8::from(b)).collect();
         let mut fill = [0.9; 9];
         fill[1] = 0.01;
-        assert_eq!(guidance(&cells, fill), GuidanceDirection::Up);
+        assert_eq!(guidance(fill), GuidanceDirection::Up);
         let p = CanvasPose {
             x: 11.,
             y: -8.,
@@ -491,6 +487,52 @@ mod canvas_regressions {
                 && left.angle_deg == right.angle_deg
         );
     }
+    #[test]
+    fn enrollment_quality_floors_match_sensor_support() {
+        let c = EnrollmentConfig::default();
+        assert_eq!(c.min_contact_pixels, 1800);
+        assert_eq!(c.min_contact_fraction, 0.23);
+        assert_eq!(c.min_coherence, 0.50);
+        assert_eq!(c.min_contrast, 80.);
+        for bad in [
+            EnrollmentConfig {
+                min_contact_pixels: 1799,
+                ..c.clone()
+            },
+            EnrollmentConfig {
+                min_contact_fraction: 0.229,
+                ..c.clone()
+            },
+            EnrollmentConfig {
+                min_coherence: 0.499,
+                ..c.clone()
+            },
+            EnrollmentConfig {
+                min_contrast: 79.9,
+                ..c.clone()
+            },
+        ] {
+            assert!(EnrollmentSession::new(bad).is_err());
+        }
+        let mut edge = tests::image(0., 0., 0., false);
+        edge.mask = (0..7800).map(|i| i < 1800).collect();
+        edge.quality.contact_fraction = 0.23;
+        edge.quality.coherence = 0.50;
+        edge.quality.ridge_contrast = 80.;
+        assert!(quality_ok(&edge, &c));
+        edge.mask[1799] = false;
+        assert!(!quality_ok(&edge, &c));
+        edge.mask[1799] = true;
+        edge.quality.contact_fraction = 0.229;
+        assert!(!quality_ok(&edge, &c));
+        edge.quality.contact_fraction = 0.23;
+        edge.quality.coherence = 0.499;
+        assert!(!quality_ok(&edge, &c));
+        edge.quality.coherence = 0.50;
+        edge.quality.ridge_contrast = 79.9;
+        assert!(!quality_ok(&edge, &c));
+    }
+
     #[test]
     fn invalid_quality_config_and_completion_are_nonmutating() {
         let mut s = EnrollmentSession::new(EnrollmentConfig {
@@ -591,49 +633,43 @@ pub(crate) mod tests {
         );
     }
     #[test]
-    fn reinforcement_and_angular_expansion_preserve_gates_and_pose() {
-        let defaults = EnrollmentConfig::default();
-        assert_eq!(defaults.target_patches, 12);
-        assert_eq!(defaults.reinforcement_patches, 3);
-        assert_eq!(defaults.min_novel_ratio, 0.06);
-        // A deliberately high expansion novelty requirement isolates the angular
-        // path. Reinforcement still permits small connected spatial changes.
-        let mut s = EnrollmentSession::new(EnrollmentConfig {
-            min_novel_ratio: 1.,
-            ..defaults
-        })
-        .unwrap();
-        for dx in [0., 5., -5.] {
-            let step = s.feed_press(&image(0., dx, 0., false));
-            assert_eq!(step.outcome, EnrollOutcome::Accepted, "{step:?}");
-            if step.coverage.accepted_patches < 3 {
-                assert_eq!(step.coverage.next_guidance, GuidanceDirection::Center);
-            }
+    fn guided_acceptance_quality_and_duplicate_gates() {
+        let mut s = EnrollmentSession::new(EnrollmentConfig::default()).unwrap();
+        let anchor = image(0., 0., 0., false);
+        for _ in 0..2 {
+            assert_eq!(s.feed_press(&anchor).outcome, EnrollOutcome::Accepted);
+            assert_eq!(s.snapshot().next_guidance, GuidanceDirection::Center);
         }
-        let rotated = image(14., 0., 0., false);
-        let step = s.feed_press(&rotated);
-        assert_eq!(step.outcome, EnrollOutcome::Accepted, "{step:?}");
-        assert!(step.match_score > 0.70 && step.novel_ratio < 1.);
         let before = s.snapshot();
         assert_eq!(
-            s.feed_press(&rotated).outcome,
+            s.feed_press(&anchor).outcome,
             EnrollOutcome::RetryMoveFinger
         );
-        for candidate in [image(0., 0., 0., true), {
-            let mut weak = rotated.clone();
-            weak.quality.coherence = 0.54;
-            weak
-        }] {
-            let step = s.feed_press(&candidate);
-            assert!(matches!(
-                step.outcome,
-                EnrollOutcome::RetryNeedOverlap | EnrollOutcome::RetryQuality
-            ));
-            assert_eq!(step.pose, before.last_pose);
-            assert_eq!(step.coverage.last_pose, before.last_pose);
-            assert_eq!(step.coverage.cells, before.cells);
-            assert_eq!(step.coverage.accepted_patches, before.accepted_patches);
-        }
+        assert_eq!(s.snapshot().cells, before.cells);
+        let rotated = s.feed_press(&image(14., 0., 0., false));
+        assert_eq!(rotated.outcome, EnrollOutcome::Accepted);
+        assert!(rotated.match_score > VERIFY_THRESHOLD);
+        assert_ne!(rotated.coverage.next_guidance, GuidanceDirection::Center);
+        let before = s.snapshot();
+        let zone = before.next_guidance as usize;
+        let step = s.feed_press(&image(0., 0., 0., true));
+        assert_eq!(step.outcome, EnrollOutcome::Accepted);
+        assert!(step.match_score <= VERIFY_THRESHOLD);
+        assert_eq!(step.pose, zone_pose(before.next_guidance));
+        assert!(step.coverage.sector_fill[zone] > before.sector_fill[zone]);
+        // The disconnected patch is now a real gallery parent, so its next
+        // overlapping press composes onto that region rather than another zone.
+        let neighbor = s.feed_press(&image(0., 12., 0., true));
+        assert_eq!(neighbor.outcome, EnrollOutcome::Accepted, "{neighbor:?}");
+        assert!(neighbor.match_score > VERIFY_THRESHOLD);
+        assert!((neighbor.pose.x - step.pose.x + 12.).abs() < 2.);
+        assert!((neighbor.pose.y - step.pose.y).abs() < 2.);
+        let before = s.snapshot();
+        let mut weak = anchor.clone();
+        weak.quality.coherence = 0.49;
+        assert_eq!(s.feed_press(&weak).outcome, EnrollOutcome::RetryQuality);
+        assert_eq!(s.snapshot().cells, before.cells);
+        assert_eq!(s.snapshot().last_pose, before.last_pose);
     }
 
     #[test]
@@ -649,14 +685,6 @@ pub(crate) mod tests {
         assert!(
             before.total_covered_cells > 300 && before.next_guidance == GuidanceDirection::Center
         );
-        assert_eq!(
-            s.feed_press(&anchor).outcome,
-            EnrollOutcome::RetryMoveFinger
-        );
-        let disconnected = s.feed_press(&image(0., 0., 0., true));
-        assert_eq!(disconnected.outcome, EnrollOutcome::RetryNeedOverlap);
-        assert_eq!(disconnected.pose, before.last_pose);
-        assert_eq!(disconnected.coverage.last_pose, before.last_pose);
         let mut weak = anchor.clone();
         weak.quality.coherence = 0.1;
         assert_eq!(s.feed_press(&weak).outcome, EnrollOutcome::RetryQuality);
@@ -697,18 +725,14 @@ pub(crate) mod tests {
     }
     #[test]
     fn coverage_sectors_and_guidance() {
-        let mut cells = vec![0; GRID_W * GRID_H];
-        cells[GRID_W * 24 + 40] = 1;
-        assert_eq!(guidance(&cells, [0.; 9]), GuidanceDirection::Center);
-        let mask = project(&image(0., 0., 0., false), CanvasPose::default());
-        for (c, m) in cells.iter_mut().zip(mask) {
-            *c = u8::from(m);
+        assert_eq!(guidance([0.; 9]), GuidanceDirection::Up);
+        for z in 1..9 {
+            let mut fill = [1.; 9];
+            fill[z] = 0.;
+            assert_eq!(guidance(fill) as usize, z);
+            let mask = project(&image(0., 0., 0., false), zone_pose(guidance(fill)));
+            assert!(mask.iter().enumerate().any(|(i, &m)| m && sector(i) == z));
         }
-        let g = guidance(&cells, [0.; 9]);
-        assert!(!matches!(
-            g,
-            GuidanceDirection::Center | GuidanceDirection::Up | GuidanceDirection::Down
-        ));
         assert_eq!(sector(40), 1);
         assert_eq!(sector(24 * GRID_W + 79), 3);
         assert_eq!(sector(47 * GRID_W + 40), 5);

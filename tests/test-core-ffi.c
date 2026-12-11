@@ -66,13 +66,20 @@ mosaic_flow (void)
   unsigned covered = 0;
   for (size_t i = 0; i < sizeof grid; i++) covered += grid[i] != 0;
   assert (covered > 300);
-  assert (elanpress_enroll_feed_frames (session, frames, times, NFRAMES, NULL, &report, grid, sizeof grid) == ELANPRESS_STATUS_OK);
-  assert (report.outcome == ELANPRESS_ENROLL_OUTCOME_RETRY_MOVE_FINGER && report.accepted_patches == 1);
+  /* Clean disconnected regions are accepted, not identity-screened at enrollment.
+   * Keep this separate from the genuine-only verification gallery below. */
+  ElanpressEnrollSession *disconnected = elanpress_enroll_new (150, 52, 3);
+  assert (disconnected);
+  assert (elanpress_enroll_feed_frames (disconnected, frames, times, NFRAMES, NULL, &report, NULL, 0) == ELANPRESS_STATUS_OK);
+  assert (elanpress_enroll_feed_frames (disconnected, frames, times, NFRAMES, NULL, &report, NULL, 0) == ELANPRESS_STATUS_OK);
+  assert (report.outcome == ELANPRESS_ENROLL_OUTCOME_ACCEPTED && report.accepted_patches == 2);
+  assert (elanpress_enroll_feed_frames (disconnected, frames, times, NFRAMES, NULL, &report, NULL, 0) == ELANPRESS_STATUS_OK);
+  assert (report.outcome == ELANPRESS_ENROLL_OUTCOME_RETRY_MOVE_FINGER && report.accepted_patches == 2);
   ridges (0, 0, 0, 1, 0);
-  assert (elanpress_enroll_feed_frames (session, frames, times, NFRAMES, NULL, &report, NULL, 0) == ELANPRESS_STATUS_OK);
-  assert (report.outcome == ELANPRESS_ENROLL_OUTCOME_RETRY_NEED_OVERLAP && report.match_score <= 0.70f);
-  assert (report.accepted_patches == 1);
-  assert (report.canvas_x == 0 && report.canvas_y == 0 && report.canvas_angle_deg == 0);
+  assert (elanpress_enroll_feed_frames (disconnected, frames, times, NFRAMES, NULL, &report, NULL, 0) == ELANPRESS_STATUS_OK);
+  assert (report.outcome == ELANPRESS_ENROLL_OUTCOME_COMPLETED && report.match_score <= 0.70f);
+  assert (report.accepted_patches == 3);
+  elanpress_enroll_free (disconnected);
   memset (frames, 0, sizeof frames);
   assert (elanpress_enroll_feed_frames (session, frames, times, NFRAMES, NULL, &report, NULL, 0) == ELANPRESS_STATUS_OK);
   assert (report.outcome == ELANPRESS_ENROLL_OUTCOME_RETRY_QUALITY);

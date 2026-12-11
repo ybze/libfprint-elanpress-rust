@@ -19,12 +19,12 @@ static inline gchar *
 elanpress_retry_message (const ElanpressEnrollReport *report)
 {
   if (report->outcome == ELANPRESS_ENROLL_OUTCOME_RETRY_QUALITY)
-    return g_strdup (report->contact_fraction < 0.28f ?
-                     "Press firmer to cover more of the sensor [guidance=center reason=low-contact]" :
-                     "Hold finger steady — scan was blurry [guidance=center reason=blurry]");
+    return g_strdup (report->contact_fraction < 0.23f ?
+                     "Press a bit firmer on the sensor [guidance=center reason=low-contact]" :
+                     "Hold finger still for a moment [guidance=center reason=blurry]");
   if (report->outcome == ELANPRESS_ENROLL_OUTCOME_RETRY_NEED_OVERLAP)
     return g_strdup ("Too far from scanned area — press closer to the glowing zone [guidance=center reason=no-overlap]");
-  return g_strdup_printf ("Same area already scanned — lift fully, shift ~2mm or tilt slightly [guidance=%s reason=duplicate]",
+  return g_strdup_printf ("Same exact spot — shift slightly or tilt finger [guidance=%s reason=duplicate]",
                           elanpress_guidance_token (report->next_guidance));
 }
 

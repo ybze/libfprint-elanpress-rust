@@ -2,7 +2,7 @@
 
 A C/GTK4 shell around the isolated M3-2 `elanpress` driver. No system installation,
 fprintd, PAM, login/lock-screen integration, network service or crates.io additions.
-Verification and enrollment connectivity remain strictly **>0.70**; C ABI v2
+Verification remains strictly **>0.70**; enrollment accepts clean disconnected regions; C ABI v2
 signatures and private template storage are unchanged.
 
 ## Build and preview (no hardware or display needed)
@@ -18,11 +18,13 @@ nix develop --offline -c target/gui/elanpress-enroll-gui \
   --demo-render target/gui/demo-preview.png
 nix develop --offline -c target/gui/elanpress-enroll-gui \
   --demo-render-retry target/gui/demo-retry-preview.png
+nix develop --offline -c target/gui/elanpress-enroll-gui \
+  --demo-render-complete target/gui/demo-complete-preview.png
 ```
 
 The shell includes GTK4, Cairo, Pango and desktop GSettings schemas for Wayland /
 Hyprland. `--demo-render` does **not** initialize GTK, construct an `FpContext`,
-enumerate devices or access USB. It renders synthetic 8/12 telemetry and an
+enumerate devices or access USB. It renders synthetic 7/12 telemetry and an
 80x48 coverage image through real `FpPrint`/`FpImage` objects. Its parent output
 directory must exist. Only these **synthetic** PNGs may live outside `private/`.
 
@@ -48,27 +50,31 @@ print storage. The script skips even sysfs/ACL inspection for demo/help modes.
 ```
 
 All ten `left-*` / `right-*` thumb, index, middle, ring and little fingers are
-supported. Startup shows **Preparing sensor — keep finger off... / KEEP CLEAR**
+supported. Startup shows **Preparing sensor / Keep your finger off the sensor for a moment / KEEP CLEAR**
 until the driver reports NEEDED after calibration, LED and active background.
 Then it immediately shows PLACE FINGER. During capture NEEDED|PRESENT means HOLD
 STILL, PRESENT alone means LIFT FINGER; ten clear frames return to PLACE.
 
-Scans 1–3 reinforce the center: **Place center of finger / Rest naturally and hold
-~0.5s**. Scans 4–12 expand coverage: fully lift, shift ~2mm or tilt slightly,
-keeping overlap. The glowing sector is an **uncovered map target, NOT a physical
-slide direction**; no inverted motion arrows are drawn. The nine zones show
-sector coverage;
-the heatmap is the actual 80x48 progress image. The rotated outline shows the
-last accepted **150x52** sensor footprint in the driver's centered 320x192 canvas
-(four canvas pixels per grid cell). Sector fill and accepted stage count are
-separate measures; coverage percentage is not a match score. The full 80×48 grid
-uses 3 display px/cell (240×144); the 320×192 canvas and last accepted sensor
-outline share exactly 0.75 scale, without the decorative finger clipping them.
-Labels sit outside the target arc. Guidance is bright cyan on acceptance and
-**always visible in amber on retry**. A Retry #N badge and high-contrast status
-pill remain distinct. Every completed press pulses, accept or retry.
-Retry explanations remain readable through lift/PLACE/HOLD until the next press
-completes; only the transient amber border clears on PLACE.
+Scans 1–3 (accepted <3) show **Lift and rest your finger / Press the center of
+your finger naturally**. Then **Great! Now scan the edges / Slightly shift or tilt
+your finger to light up the dim areas**. No overlap is required for a quality tap.
+
+The canvas is a **vertical fingertip fingerprint**, eleven smooth curved ridge
+contours clipped inside an anatomical oval. Its inner core and eight outer
+segments directly encode the nine `sector_fill` values: unscanned ridges are slate
+`#334155`, enrolled ridges glow cyan `#22d3ee` / emerald `#10b981`, with intensity
+proportional to fill. A soft pulsing sky-blue halo highlights the next least-filled
+region, amber on retry. There are **no compass letters, motion arrows or rotated
+rectangular sensor outline**. The 80×48 density texture is a subtle glow clipped
+inside the fingertip, stretched to the illustrative oval; it is not a calibrated
+physical reconstruction. Disconnected masks have nominal guided positions.
+
+Retry #N and the separate PLACE/HOLD/LIFT status pill stay visible; exact friendly
+reason text persists across lift and subsequent placement until the next completed
+press. Complete makes every ridge bright emerald with a checkmark and **All set!
+Fingerprint enrolled / Click Test Verify below to try unlocking**. Verify shows
+full emerald **Matched!**, or red/amber feedback **Not recognized — try again**.
+The isolated tool never actually unlocks the system.
 
 After **12** accepted stages and successful private storage, select **Test Verify**
 for a single-press match/no-match test in the same window. Repeat with Test Verify,
@@ -82,6 +88,16 @@ The launcher refuses root and checks read/write ACLs on `04f3:0c4d`; if missing,
 it prints the exact per-node `sudo setfacl -m u:<uid>:rw /dev/bus/usb/BBB/DDD`
 command. It **never runs sudo or modifies permissions itself**. It exports only
 `FP_DRIVERS_ALLOWLIST=elanpress` and the local libfprint library directory.
+For complete numerical diagnostics (manual hardware sessions only):
+
+```sh
+umask 077
+G_MESSAGES_DEBUG=libfprint ./scripts/run-enroll-gui.sh --finger right-middle \
+  > private/gui-debug.log 2>&1
+```
+
+The driver explicitly uses `G_LOG_DOMAIN="libfprint"`; no raw pixels are logged.
+The launcher documents this environment switch instead of adding a log-path flag.
 
 ## Storage and isolation
 
@@ -120,7 +136,7 @@ manual screenshots or diagnostic logs from live sessions in `private/` too.
 - `gui_state.[ch]`: GLib/libfprint parsing and phase/prompt state, no GTK.
 - `storage_helper.[ch]`: private storage and upstream-compatible serialization.
 - `gui_render.[ch]`: Cairo + Pango only, no GTK; resizable dark-slate canvas,
-  nine zones, coverage heatmap, pose, guidance, progress and status text.
+  eleven fingerprint contours, nine region fills, density glow, guidance, progress and status text.
 - `demo.[ch]`: synthetic telemetry/image fixture, no context/device creation.
   Only this fixture needs pinned libfprint private structs to attach an image;
   production parsing and storage use public accessors/properties.
@@ -141,15 +157,16 @@ instrumented; upstream libfprint and the Rust static library are not):
    atomic replacement, multi-entry dictionary and genuine synthetic Rust
    `EPTPL001` -> `FP3` roundtrip through the exact example-reader schema.
 5. Subprocess headless render with DISPLAY/WAYLAND_DISPLAY unset; PNG signature,
-   nonempty data and 640x520 IHDR.
+   nonempty data and 640x520 IHDR for all three preview modes.
 
-The script renders both `target/gui/demo-preview.png` (accepted) and
-`target/gui/demo-retry-preview.png` (amber guidance + retry count), visually
+The script renders `target/gui/demo-preview.png` (7/12),
+`target/gui/demo-retry-preview.png` (amber halo + Retry #1 + PLACE FINGER), and
+`target/gui/demo-complete-preview.png` (12/12, emerald + checkmark), visually
 inspected without hardware, and checks `ldd` resolves
 libfprint to the local M3-2 library, not a system libfprint.
 
-Verified: online pinned Nix fetch then offline shell; GTK **4.24.1**, Cairo
-**1.18.6**; **57 Rust tests**, clippy `-D warnings`, `cargo fmt --check`; strict C
+Verified in the offline pinned Nix shell; GTK **4.24.1**, Cairo
+**1.18.6**; **58 Rust tests**, clippy `-D warnings`, `cargo fmt --check`; strict C
 build and **5/5 tests in both runs**, with no sanitizer/leak findings; valid
 640x520 PNG and local libfprint linkage. `flake.lock` is unchanged. No physical
 USB access, interactive display, system auth changes, installation or commit was
