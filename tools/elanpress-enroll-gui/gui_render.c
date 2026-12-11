@@ -79,7 +79,7 @@ heatmap (cairo_t *cr, const GuiState *s)
   cairo_surface_destroy (heat);
 }
 
-/* All nine regions are parts of the same fingertip, never compass controls. */
+/* Five generous regions of the same fingertip, never compass controls. */
 static void
 oval (cairo_t *cr, double rx, double ry)
 {
@@ -108,7 +108,7 @@ band_clip (cairo_t *cr, guint zone, guint band)
   cairo_save (cr);
   cairo_scale (cr, 112, 148);
   cairo_move_to (cr, 0, 0);
-  cairo_arc (cr, 0, 0, 2, a - PI / 8, a + PI / 8);
+  cairo_arc (cr, 0, 0, 2, a - PI / 4, a + PI / 4);
   cairo_close_path (cr);
   cairo_restore (cr);
   cairo_clip (cr);
@@ -134,7 +134,7 @@ ridges (cairo_t *cr, guint rgb, double alpha, double width)
 static void
 finger (cairo_t *cr, const GuiState *s, guint accent)
 {
-  gboolean success = (s->phase == GUI_PHASE_ENROLL_COMPLETE && gui_state_lit_zones (s) == 9) ||
+  gboolean success = (s->phase == GUI_PHASE_ENROLL_COMPLETE && gui_state_lit_zones (s) == 5) ||
                      s->phase == GUI_PHASE_VERIFY_MATCH;
   gboolean failed = s->phase == GUI_PHASE_VERIFY_NO_MATCH || s->phase == GUI_PHASE_ERROR;
   cairo_save (cr);
@@ -148,7 +148,7 @@ finger (cairo_t *cr, const GuiState *s, guint accent)
   cairo_paint_with_alpha (cr, .10);
   /* #8094b0 at .95: 5.44:1 over slate; >4.5 even over the density glow. */
   ridges (cr, 0x8094b0, .95, 2.6);
-  for (guint z = 0; z < 9; z++) {
+  for (guint z = 0; z < 9; z += z == 0 ? 1 : 2) {
     for (guint band = z == 0 ? 0 : 1; band <= (z == 0 ? 0u : 2u); band++) {
       double fill = CLAMP (s->sector_fill[z], 0., 1.);
       gboolean lit = z == 0 ? fill >= .99 : fill >= (band == 1 ? .49 : .99);
@@ -248,17 +248,16 @@ gui_render_canvas (cairo_t *cr, int width, int height, const GuiState *s)
     guint pct = gui_state_coverage_percent (s);
     fraction = pct / 100.;
     guint step = gui_state_coverage_step (s);
-    const char *label = step == 1 ? "Step 1/3: Finger center" : step == 2 ?
-                        "Step 2/3: Around center" : "Step 3/3: Outer edges & tips";
+    const char *label = step == 1 ? "Center" : step == 2 ? "Edges (1/2)" : "Outer edges";
     if (s->phase == GUI_PHASE_ENROLL_COMPLETE)
-      label = gui_state_lit_zones (s) == 9 ? "Full fingerprint ready" : "Enrollment limit reached";
+      label = gui_state_lit_zones (s) == 5 ? "Full fingerprint ready" : "Enrollment limit reached";
     g_snprintf (progress, sizeof progress, "%u%% covered  ·  %s", pct, label);
   } else {
     fraction = CLAMP ((double) s->accepted_stages / MAX (1u, s->target_stages), 0., 1.);
     g_snprintf (progress, sizeof progress, "%u / %u scans accepted   %.0f%%", s->accepted_stages, s->target_stages, fraction * 100);
   }
   text (cr, 44, 372, 552, progress, 12, TRUE, 0xe2e8f0);
-  g_snprintf (progress, sizeof progress, "%u / 9 full areas · two rings", gui_state_lit_zones (s));
+  g_snprintf (progress, sizeof progress, "%u / 5 full areas", gui_state_lit_zones (s));
   text (cr, 44, 403, 285, progress, 12, FALSE, 0xcbd5e1);
   if (s->retry_count > 0) {
     char badge[40];

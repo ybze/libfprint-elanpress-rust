@@ -39,7 +39,7 @@ gui_state_coverage_step (const GuiState *s)
 {
   if (s->sector_fill[0] < .99)
     return 1;
-  for (guint i = 1; i < 9; i++)
+  for (guint i = 1; i < 9; i += 2)
     if (s->sector_fill[i] < .49)
       return 2;
   return 3;
@@ -51,7 +51,7 @@ gui_state_enroll_complete (GuiState *s)
   s->phase = GUI_PHASE_ENROLL_COMPLETE;
   s->finger_prompt = GUI_FINGER_NONE;
   s->next_guidance = GUI_GUIDANCE_COMPLETE;
-  gboolean full = gui_state_lit_zones (s) == 9;
+  gboolean full = gui_state_lit_zones (s) == 5;
   g_strlcpy (s->headline, full ? "All set! Full fingerprint covered" : "All set! Fingerprint enrolled", sizeof s->headline);
   gboolean capped = gui_state_coverage_driven (s) && !full;
   g_strlcpy (s->detail, capped ?
@@ -65,10 +65,10 @@ enrollment_hint (GuiState *s)
   if (gui_state_coverage_driven (s)) {
     guint step = gui_state_coverage_step (s);
     g_strlcpy (s->headline, step == 1 ? "Lift and rest the center of your finger" :
-               step == 2 ? "Slightly shift your finger" : "Roll or tilt further onto the outer edge", sizeof s->headline);
-    g_strlcpy (s->detail, step == 1 ? "Lift between taps to scan the inner core" :
-               step == 2 ? "Light up the highlighted gray area around the center" :
-               "Roll or tilt your finger further onto the highlighted outer edge", sizeof s->detail);
+               step == 2 ? "Shift slightly toward the highlighted edge" : "Tilt or shift a bit further onto the highlighted edge", sizeof s->headline);
+    g_strlcpy (s->detail, step == 1 ? "Lift between taps; rest naturally with small pressure variations" :
+               step == 2 ? "Lift between taps; let each highlighted edge touch the sensor" :
+               "Lift between taps; capture the wider edge with a comfortable tilt", sizeof s->detail);
   } else {
     gboolean center = s->accepted_stages < 3;
     g_strlcpy (s->headline, center ? "Lift and rest your finger" : "Great! Now scan the edges", sizeof s->headline);

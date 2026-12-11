@@ -181,9 +181,9 @@ pub struct ElanpressTemplate {
 pub struct ElanpressEnrollReport {
     pub outcome: ElanpressEnrollOutcome,
     pub accepted_patches: u32,
-    /// 0 signals two-ring coverage: min 16, max 28; all nine zones full.
-    /// Center uses three scans; each outer zone uses two dedicated scans.
-    /// Safety ceiling completes at 28 even if some zones remain unlit.
+    /// 0 signals five-region coverage: min 12, max 20; all five regions full.
+    /// Center uses four scans; Top/Right/Bottom/Left each use two scans.
+    /// Safety ceiling completes at 20 even if some regions remain unlit.
     pub target_patches: u32,
     pub match_score: f32,
     pub novel_ratio: f32,
@@ -194,7 +194,8 @@ pub struct ElanpressEnrollReport {
     pub canvas_y: f32,
     pub canvas_angle_deg: f32,
     pub next_guidance: ElanpressGuidance,
-    /// Center 0/.34/.67/1; outer zones 0/.5/1 (inner-edge / wide-edge).
+    /// Center [0]: 0/.25/.5/.75/1; Top/Right/Bottom/Left [1/3/5/7]: 0/.5/1.
+    /// Diagonals [2/4/6/8] are the minimum of their adjacent cardinal fills.
     pub sector_fill: [f32; 9],
     pub grid_width: u32,
     pub grid_height: u32,
@@ -224,7 +225,7 @@ fn guarded(f: impl FnOnce() -> ElanpressStatus) -> ElanpressStatus {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(ElanpressStatus::InvalidArg)
 }
 /// Only supported dimensions are 150x52. Target 0 selects coverage-driven mode:
-/// min 16, max 28 accepted patches; complete at nine full two-ring zones or at 28.
+/// min 12, max 20 accepted patches; complete at five full regions or at 20.
 /// Targets 1..=28 retain fixed-count completion. Returns NULL on error.
 #[unsafe(no_mangle)]
 pub extern "C" fn elanpress_enroll_new(

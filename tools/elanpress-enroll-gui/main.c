@@ -31,7 +31,7 @@ static void close_and_quit (App *a);
 static void
 redraw (App *a)
 {
-  gtk_widget_set_sensitive (a->verify_button, !a->stopping && !a->busy && (a->saved || a->demo_stage >= 19));
+  gtk_widget_set_sensitive (a->verify_button, !a->stopping && !a->busy && (a->saved || a->demo_stage >= 12));
   gtk_widget_set_sensitive (a->enroll_button, !a->stopping && !a->busy && (a->demo || (a->device && fp_device_is_open (a->device))));
   gtk_widget_queue_draw (a->canvas);
 }
@@ -461,7 +461,7 @@ main (int argc, char **argv)
            .demo = demo_window, .verify_first = verify};
   gui_state_init (&a.state, finger_name, 0);
   if (demo_png || demo_outer_png || demo_retry_png || demo_complete_png) {
-    gui_demo_state (&a.state, finger_name, demo_complete_png ? 19 : demo_outer_png || demo_retry_png ? 15 : 7);
+    gui_demo_state (&a.state, finger_name, demo_complete_png ? 12 : demo_outer_png || demo_retry_png ? 10 : 7);
     if (demo_retry_png) {
       static const char *const tokens[] = {"center", "up", "up-right", "right", "down-right", "down", "down-left", "left", "up-left"};
       g_autofree char *message = g_strdup_printf (

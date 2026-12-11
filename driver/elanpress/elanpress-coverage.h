@@ -19,7 +19,7 @@ static inline unsigned
 elanpress_lit_zones (const double fill[9], unsigned accepted)
 {
   unsigned lit = 0;
-  for (unsigned i = 0; i < 9; i++)
+  for (unsigned i = 0; i < 9; i += i == 0 ? 1 : 2)
     lit += elanpress_zone_lit (i, fill[i], accepted);
   return lit;
 }
@@ -30,10 +30,10 @@ elanpress_coverage_percent_values (const double fill[9], unsigned accepted, int 
   if (completed)
     return 100;
   (void) accepted;
-  double sum = 0;
-  for (unsigned i = 0; i < 9; i++)
-    sum += isfinite (fill[i]) ? fmin (1., fmax (0., fill[i])) : 0.;
-  double pct = floor (100. * sum / 9.);
+  double units = 0;
+  for (unsigned i = 0; i < 9; i += i == 0 ? 1 : 2)
+    units += (isfinite (fill[i]) ? fmin (1., fmax (0., fill[i])) : 0.) * (i == 0 ? 4 : 2);
+  double pct = round (100. * units / 12.);
   return (unsigned) fmin (99., fmax (0., pct));
 }
 

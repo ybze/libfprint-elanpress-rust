@@ -1,4 +1,4 @@
-//! Numerical-only M3 diagnostics. Does not save ridge images or template blobs.
+//! Offline M3 diagnostics; reports and exported templates stay in private/.
 use crate::Sessions;
 use elanpress_core::dataset::write_private_file;
 use elanpress_core::matcher::Matcher;
@@ -35,7 +35,7 @@ fn synthetic_coverage_check(
     let mut session = EnrollmentSession::new(EnrollmentConfig::coverage_driven())?;
     let mut random = 0x1357_9bdfu32;
     let mut last_pct = 0;
-    for press in 1..=19 {
+    for press in 1..=12 {
         let mut contact = reference.clone();
         contact.mask = (0..7800)
             .map(|i| {
@@ -54,7 +54,7 @@ fn synthetic_coverage_check(
         let snap = &step.coverage;
         let complete = step.outcome == EnrollOutcome::Completed;
         let pct = coverage_percent(&snap.sector_fill, snap.accepted_patches, complete);
-        assert!(pct >= last_pct);
+        assert!(pct > last_pct);
         last_pct = pct;
         writeln!(
             report,
@@ -69,8 +69,8 @@ fn synthetic_coverage_check(
             let decoded = FingerTemplate::from_bytes(&bytes)?;
             let count = decoded.patches().len();
             let frozen = session.feed_press(&contact);
-            return Ok(lit_zones(&snap.sector_fill, count) == 9
-                && count == 19
+            return Ok(lit_zones(&snap.sector_fill, count) == 5
+                && count == 12
                 && pct == 100
                 && frozen.coverage.accepted_patches == count);
         }
@@ -199,9 +199,22 @@ pub fn run(sessions: &Sessions) -> Result<(), Box<dyn Error>> {
     let mut session = EnrollmentSession::new(config)?;
     let mut retries = [0usize; 3];
     let mut completed_at = None;
+    let mut previous_pct = 0;
+    let mut previous_accepted = 0;
+    let mut stalled_accepts = 0;
     let enroll_start = Instant::now();
     for (i, image) in images[..15].iter().enumerate() {
         let step = session.feed_press(image);
+        let pct = coverage_percent(
+            &step.coverage.sector_fill,
+            step.coverage.accepted_patches,
+            step.outcome == EnrollOutcome::Completed,
+        );
+        if step.coverage.accepted_patches > previous_accepted && pct <= previous_pct {
+            stalled_accepts += 1;
+        }
+        previous_pct = pct;
+        previous_accepted = step.coverage.accepted_patches;
         if step.outcome == EnrollOutcome::Completed && completed_at.is_none() {
             completed_at = Some(i + 1);
         }
@@ -261,12 +274,13 @@ pub fn run(sessions: &Sessions) -> Result<(), Box<dyn Error>> {
     let stitched = session.template()?;
     let bytes = stitched.to_bytes();
     let encode_ms = start.elapsed().as_secs_f64() * 1000.;
+    write_private_file(Path::new("private/m3-mosaic.eptpl"), &bytes)?;
     let start = Instant::now();
     let stitched = FingerTemplate::from_bytes(&bytes)?;
     let decode_ms = start.elapsed().as_secs_f64() * 1000.;
     writeln!(
         report,
-        "MOSAIC accepted={} target=0 min=16 max=28 from_A=15 first_complete_at_A={} retries_quality={} retries_overlap={} retries_duplicate={} completed={} bytes={} construct_serialize_ms={encode_ms:.3} deserialize_precompute_ms={decode_ms:.3}",
+        "MOSAIC accepted={} target=0 min=12 max=20 from_A=15 first_complete_at_A={} retries_quality={} retries_overlap={} retries_duplicate={} completed={} bytes={} stalled_accepts={stalled_accepts} construct_serialize_ms={encode_ms:.3} deserialize_precompute_ms={decode_ms:.3}",
         stitched.patches().len(),
         completed_at.unwrap_or(0),
         retries[0],
@@ -376,13 +390,15 @@ pub fn run(sessions: &Sessions) -> Result<(), Box<dyn Error>> {
             stress_fa += accepts;
         }
     }
-    let passed = stress_tar == 10 && stress_fa == 0 && max_delta < 0.005
+    let passed = stress_tar == 10
+        && stress_fa == 0
+        && max_delta < 0.005
         && decisions_identical
         && fidelity_fa == 0
         && mosaic_fa == 0
-        && (1..=15).contains(&stitched.patches().len())
-        // Historical A has only 15 unguided presses: cannot complete 19 units.
-        && session.snapshot().next_guidance != GuidanceDirection::Complete
+        && stitched.patches().len() == 12
+        && stalled_accepts == 0
+        && session.snapshot().next_guidance == GuidanceDirection::Complete
         && synthetic_coverage_check(&images[0], &mut report)?
         && tar == 10;
     writeln!(

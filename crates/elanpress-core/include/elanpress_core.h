@@ -29,9 +29,9 @@
 
 #define OUTER_LIT_FILL 0.99
 
-#define COVERAGE_MIN_PATCHES 16
+#define COVERAGE_MIN_PATCHES 12
 
-#define COVERAGE_MAX_PATCHES 28
+#define COVERAGE_MAX_PATCHES 20
 
 /**
  * Status codes returned by C FFI functions.
@@ -91,9 +91,9 @@ typedef struct ElanpressEnrollReport {
   enum ElanpressEnrollOutcome outcome;
   uint32_t accepted_patches;
   /**
-   * 0 signals two-ring coverage: min 16, max 28; all nine zones full.
-   * Center uses three scans; each outer zone uses two dedicated scans.
-   * Safety ceiling completes at 28 even if some zones remain unlit.
+   * 0 signals five-region coverage: min 12, max 20; all five regions full.
+   * Center uses four scans; Top/Right/Bottom/Left each use two scans.
+   * Safety ceiling completes at 20 even if some regions remain unlit.
    */
   uint32_t target_patches;
   float match_score;
@@ -108,7 +108,8 @@ typedef struct ElanpressEnrollReport {
   float canvas_angle_deg;
   enum ElanpressGuidance next_guidance;
   /**
-   * Center 0/.34/.67/1; outer zones 0/.5/1 (inner-edge / wide-edge).
+   * Center [0]: 0/.25/.5/.75/1; Top/Right/Bottom/Left [1/3/5/7]: 0/.5/1.
+   * Diagonals [2/4/6/8] are the minimum of their adjacent cardinal fills.
    */
   float sector_fill[9];
   uint32_t grid_width;
@@ -180,7 +181,7 @@ enum ElanpressStatus elanpress_core_frame_diff(const uint16_t *a,
 
 /**
  * Only supported dimensions are 150x52. Target 0 selects coverage-driven mode:
- * min 16, max 28 accepted patches; complete at nine full two-ring zones or at 28.
+ * min 12, max 20 accepted patches; complete at five full regions or at 20.
  * Targets 1..=28 retain fixed-count completion. Returns NULL on error.
  */
 struct ElanpressEnrollSession *elanpress_enroll_new(uint32_t width,

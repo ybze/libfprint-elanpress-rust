@@ -379,19 +379,19 @@ main (int argc, char **argv)
   g_assert_true (destroyed);
   /* Drive the production stage mapper with growing, stalled and regressing
    * telemetry; monotonic protection and both completion causes must reach 100. */
-  for (guint count = 1; count <= 28; count++) {
+  for (guint count = 1; count <= COVERAGE_MAX_PATCHES; count++) {
     report.accepted_patches = count;
     for (guint z = 0; z < 9; z++)
       report.sector_fill[z] = count % 2 ? .1f : .3f;
-    report.outcome = count == 28 ? ELANPRESS_ENROLL_OUTCOME_COMPLETED : ELANPRESS_ENROLL_OUTCOME_ACCEPTED;
+    report.outcome = count == COVERAGE_MAX_PATCHES ? ELANPRESS_ENROLL_OUTCOME_COMPLETED : ELANPRESS_ENROLL_OUTCOME_ACCEPTED;
     elanpress_report_enroll_progress (self, &report, grid);
     g_assert_cmpuint (self->enroll_stage, ==, last_progress);
-    if (count < 28)
+    if (count < COVERAGE_MAX_PATCHES)
       g_assert_cmpuint (last_progress, <=, 99);
   }
   g_assert_cmpuint (last_progress, ==, 100);
   self->enroll_stage = last_progress = 0;
-  report.accepted_patches = 19;
+  report.accepted_patches = 12;
   report.sector_fill[0] = (float) CENTER_LIT_FILL;
   for (guint z = 1; z < 9; z++)
     report.sector_fill[z] = (float) OUTER_LIT_FILL;

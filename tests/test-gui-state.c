@@ -45,8 +45,8 @@ check_progress (void)
   g_assert_cmpfloat (s.last_y, ==, 0);
   g_assert_cmpfloat (s.last_angle_deg, ==, 0);
   g_assert_cmpint (s.finger_prompt, ==, GUI_FINGER_LIFT);
-  g_assert_cmpstr (s.headline, ==, "Slightly shift your finger");
-  g_assert_cmpstr (s.detail, ==, "Light up the highlighted gray area around the center");
+  g_assert_cmpstr (s.headline, ==, "Tilt or shift a bit further onto the highlighted edge");
+  g_assert_cmpstr (s.detail, ==, "Lift between taps; capture the wider edge with a comfortable tilt");
   g_assert_cmpint (s.feedback_us, >, 0);
   gsize len;
   const guchar *pixels = fp_image_get_data (fp_print_get_image (print), &len);
@@ -79,7 +79,7 @@ check_progress (void)
   gui_state_apply_progress_print (&s, 2, NULL);
   g_assert_cmpuint (s.accepted_stages, ==, 2);
   g_assert_cmpstr (gui_guidance_label ((GuiGuidance) -1), ==, "Center");
-  gui_demo_state (&s, "left-index", 19);
+  gui_demo_state (&s, "left-index", 12);
   g_assert_cmpint (s.phase, ==, GUI_PHASE_ENROLL_COMPLETE);
   g_assert_cmpint (s.next_guidance, ==, GUI_GUIDANCE_COMPLETE);
   g_assert_cmpstr (s.headline, ==, "All set! Full fingerprint covered");
@@ -94,27 +94,33 @@ check_coverage (void)
   g_assert_true (gui_state_coverage_driven (&s));
   g_assert_cmpuint (s.target_stages, ==, 0);
   g_assert_cmpuint (gui_state_coverage_percent (&s), ==, 0);
+  static const guint expected[] = {8, 17, 25, 33, 42, 50, 58, 67, 75, 83, 92, 100};
+  static const guint cues[] = {0, 0, 0, 3, 7, 1, 5, 3, 7, 1, 5, 9};
   guint previous = 0;
-  for (guint stage = 1; stage <= 19; stage++) {
+  for (guint stage = 1; stage <= 12; stage++) {
     gui_demo_state (&s, NULL, stage);
     guint pct = gui_state_coverage_percent (&s);
-    g_assert_cmpuint (pct, >=, previous);
-    g_assert_cmpuint (pct, <=, stage < 19 ? 99 : 100);
-    g_assert_cmpuint (gui_state_coverage_step (&s), ==, stage < 3 ? 1 : stage < 11 ? 2 : 3);
+    g_assert_cmpuint (pct, >, previous);
+    g_assert_cmpuint (pct, ==, expected[stage - 1]);
+    g_assert_cmpuint (s.next_guidance, ==, cues[stage - 1]);
+    g_assert_cmpuint (gui_state_coverage_step (&s), ==, stage < 4 ? 1 : stage < 8 ? 2 : 3);
     previous = pct;
   }
   g_assert_cmpuint (previous, ==, 100);
-  g_assert_cmpuint (gui_state_lit_zones (&s), ==, 9);
-  g_assert_cmpuint (s.accepted_stages, ==, 19);
-  /* Partial rings remain unlit; patch counts cannot invent coverage. */
+  g_assert_cmpuint (gui_state_lit_zones (&s), ==, 5);
+  g_assert_cmpuint (s.accepted_stages, ==, 12);
+  /* Derived diagonals carry no independent progress or full-region credit. */
   s.phase = GUI_PHASE_ENROLLING;
+  s.sector_fill[2] = s.sector_fill[4] = s.sector_fill[6] = s.sector_fill[8] = 0;
+  g_assert_cmpuint (gui_state_coverage_percent (&s), ==, 99);
+  g_assert_cmpuint (gui_state_lit_zones (&s), ==, 5);
   s.sector_fill[3] = .5;
-  g_assert_cmpuint (gui_state_lit_zones (&s), ==, 8);
-  g_assert_cmpuint (gui_state_coverage_percent (&s), ==, 94);
-  s.accepted_stages = 28;
+  g_assert_cmpuint (gui_state_lit_zones (&s), ==, 4);
+  g_assert_cmpuint (gui_state_coverage_percent (&s), ==, 92);
+  s.accepted_stages = 20;
   gui_state_enroll_complete (&s);
   g_assert_cmpuint (gui_state_coverage_percent (&s), ==, 100);
-  g_assert_cmpuint (gui_state_lit_zones (&s), ==, 8); /* cap never invents lit areas */
+  g_assert_cmpuint (gui_state_lit_zones (&s), ==, 4); /* cap never invents lit areas */
   g_assert_nonnull (strstr (s.detail, "Some areas remain dim"));
 }
 

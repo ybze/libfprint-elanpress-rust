@@ -16,10 +16,10 @@ The GUI script generates four **640×520 synthetic-only** PNGs:
 
 | Path | State |
 |---|---|
-| `target/gui/demo-preview.png` | Phase2, 33%; emerald core, four cyan mid-ring wedges, remaining mid-ring and entire wide rim silver-gray; mid-ring target sky-blue |
-| `target/gui/demo-outer-preview.png` | Phase3, 77%; core full, entire mid-ring cyan, four cyan outer wedges, four silver-gray outer wedges; only target outer band sky-blue |
-| `target/gui/demo-retry-preview.png` | Phase3, amber outer-band highlight, Retry #1 and PLACE FINGER, persistent duplicate reason |
-| `target/gui/demo-complete-preview.png` | 100%, 9/9 full zones, entire wide fingerprint emerald with checkmark |
+| `target/gui/demo-preview.png` | Edges (1/2), 58%; emerald core, Right/Left/Top inner bands cyan, Bottom inner band sky-blue; wide rim silver-gray |
+| `target/gui/demo-outer-preview.png` | Outer edges, 83%; Right/Left full cyan, all mid-edges cyan; Top outer band sky-blue, Bottom rim silver-gray |
+| `target/gui/demo-retry-preview.png` | Outer edges, 83%; amber Top outer-band highlight, Retry #1 and PLACE FINGER, persistent duplicate reason |
+| `target/gui/demo-complete-preview.png` | 100%, 5/5 full regions, entire wide fingerprint emerald with checkmark |
 
 Direct headless flags are `--demo-render`, `--demo-render-outer`,
 `--demo-render-retry`, `--demo-render-complete`, each followed by a PNG path.
@@ -28,15 +28,16 @@ bypasses sysfs/USB ACL inspection for these modes. Only synthetic previews may
 live outside `private/`; real frames, templates, screenshots and logs must not.
 
 Manual `./scripts/run-enroll-gui.sh --demo-window` simulates PLACE/HOLD/LIFT through
-**19** synthetic scans, then enables simulated verification. No USB or storage.
+**12** synthetic scans, then enables simulated verification. No USB or storage.
 
 ## Three phases and truthful coverage
 
 The vertical fingerprint oval is **112×148 radius**, with **13 anatomical ridge
 contours** and a dashed full-target boundary. Elliptical clips divide core
 (36×48), mid-edge (out to76×100), and wide rim (out to112×148). The center uses
-three accepted units (`0/.34/.67/1`); each outer direction has inner-edge and
-wide-edge units (`0/.5/1`). The full 80×48 heatmap is only a subtle density glow;
+four accepted units (`0/.25/.5/.75/1`); the four cardinal quadrants
+Top/Right/Bottom/Left each have inner-edge and wide-edge units (`0/.5/1`).
+Each quadrant spans a generous **90°**, not eight thin compass slivers. The full 80×48 heatmap is only a subtle density glow;
 nominal disconnected placements are illustrative, not calibrated anatomy.
 
 - Unscanned ridges: crisp cool silver-gray **#8094b0**, alpha **.95**, width **2.6**
@@ -54,22 +55,14 @@ nominal disconnected placements are illustrative, not calibrated anatomy.
 
 The coverage header and guidance are:
 
-1. **Step 1/3: Finger center** — Lift and rest the center of your finger.
-2. **Step 2/3: Around center** — Slightly shift your finger to light up the
-   highlighted gray area.
-3. **Step 3/3: Outer edges & tips** — Roll or tilt your finger further onto the
-   highlighted outer edge.
+1. **25% covered · Center** — Lift and rest the center of your finger.
+2. **58% covered · Edges (1/2)** — Shift slightly toward the highlighted edge.
+3. **83% covered · Outer edges** — Tilt or shift a bit further onto the highlighted edge.
 4. **100% covered · Full fingerprint ready** — All set! Full fingerprint covered.
 
-The bar uses `floor(100*sum(sector_fill)/9)`, capped99 before Completed,100 after.
-The separate counter counts **full zones**, not half-rings. Coverage-driven mode
-is target0 (or class stage count100); actual patches come only from telemetry,
-never the progress callback percentage. Fixed-target telemetry still shows scan
-counts. The core guides Center, then all inner edges, then all wide edges,
-side-first E/W/NE/NW/SE/SW/N/S; dedicated completion needs19 scans. Completion
-requires >=16 accepted plus9/9 full, or the28-patch safety cap. At the cap, the
-GUI **does not fake full zones or turn dark ridges green**: the header states
-Enrollment limit reached, with a clear partial-coverage warning.
+The bar uses **round(100*(4*Center+2*(Top+Right+Bottom+Left))/12)**, capped99 before Completed,100 after. Normal progress is **8,17,25,33,42,50,58,67,75,83,92,100%**. The counter counts **five full regions**, not half-bands or derived diagonals. Coverage mode is target0 (or class stage count100); actual patches come only from telemetry, never the callback percentage. Fixed-target telemetry still shows scan counts. Nine-slot telemetry stays unchanged: Center0, Top1, Right3, Bottom5, Left7, diagonals=min(adjacent cardinals). Diagonals do not affect percentage, phase or region count.
+
+The core guides Center four times, then the least-filled cardinal with ties **Right, Left, Top, Bottom**: one symmetric mid-edge pass followed by a wider-edge pass. Every accepted press advances one region, including connected presses whose true landed edge is full or whose novelty is low; exact duplicates retry instead. Normal completion is **12 accepted scans/all five regions full**; safety cap **20**. A defensive capped completion **does not fake full regions or turn dark ridges green**: it shows Enrollment limit reached and a partial-coverage warning. Credits rely on following the highlighted cue, not measured anatomical reconstruction. Actual ease of use and physical edge accuracy remain untested in this hardware-free revision.
 
 Retry #N, friendly reason and high-contrast PLACE FINGER / HOLD STILL / LIFT
 FINGER pills remain separate. Reasons and amber targets persist across lift and
@@ -123,7 +116,7 @@ Only the fixture uses private libfprint structs to attach an image.
 
 Strict `-Wall -Wextra -Werror` GUI build and all **6/6 state/storage/headless
 suites**, plain and ASan/UBSan with leaks, pass. Tests cover target0/100,
-three-phase transitions, percentages/partial rings/truthful cap, malformed
+three-phase transitions, exact percentages/cardinal cues/partial bands/derived diagonals/truthful cap, malformed
 telemetry, all retry tokens/status persistence, storage/FP3 roundtrip and all
 four headless modes. All four PNGs were visually inspected. `ldd` resolves
 `work/elanpress/build-rust-nix/libfprint/libfprint-2.so`, not system libfprint.

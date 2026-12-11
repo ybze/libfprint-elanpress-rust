@@ -104,7 +104,7 @@ check_coverage_enrollment (guint target)
 {
   ElanpressEnrollSession *session = elanpress_enroll_new (150, 52, target);
   ElanpressEnrollReport r = {0};
-  guint pct = 0;
+  guint pct = 0, accepted = 0;
   g_assert_nonnull (session);
   for (guint press = 0; press < 80; press++) {
     coverage_frames (press);
@@ -112,6 +112,9 @@ check_coverage_enrollment (guint target)
                      &r, NULL, 0), ==, ELANPRESS_STATUS_OK);
     guint next = elanpress_coverage_percent (&r);
     g_assert_cmpuint (next, >=, pct);
+    if (target == 0 && r.accepted_patches > accepted)
+      g_assert_cmpuint (next, >, pct);
+    accepted = r.accepted_patches;
     pct = next;
     g_assert_cmpuint (r.target_patches, ==, target);
     g_assert_cmpuint (r.accepted_patches, <=, 28);
@@ -121,11 +124,12 @@ check_coverage_enrollment (guint target)
   }
   g_assert_cmpint (r.outcome, ==, ELANPRESS_ENROLL_OUTCOME_COMPLETED);
   g_assert_cmpuint (pct, ==, 100);
-  g_assert_cmpuint (r.accepted_patches, >=, 16);
+  g_assert_cmpuint (r.accepted_patches, >=, 12);
   if (target == 0) {
     double fill[9];
     for (guint i = 0; i < 9; i++) fill[i] = r.sector_fill[i];
-    g_assert_true (elanpress_lit_zones (fill, r.accepted_patches) == 9 || r.accepted_patches == 28);
+    g_assert_cmpuint (r.accepted_patches, ==, 12);
+    g_assert_cmpuint (elanpress_lit_zones (fill, r.accepted_patches), ==, 5);
   } else
     g_assert_cmpuint (r.accepted_patches, ==, target);
   guint8 *blob = NULL;
