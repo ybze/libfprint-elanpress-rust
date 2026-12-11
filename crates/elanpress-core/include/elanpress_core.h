@@ -23,6 +23,17 @@
 #define DEFAULT_TOUCH_MIN_COVERAGE 0.12
 
 /**
+ * Shared with C/GUI via the generated header. Center also needs two core presses.
+ */
+#define CENTER_LIT_FILL 0.70
+
+#define OUTER_LIT_FILL 0.35
+
+#define COVERAGE_MIN_PATCHES 10
+
+#define COVERAGE_MAX_PATCHES 24
+
+/**
  * Status codes returned by C FFI functions.
  */
 typedef enum ElanpressStatus {
@@ -79,6 +90,11 @@ typedef struct TouchStats {
 typedef struct ElanpressEnrollReport {
   enum ElanpressEnrollOutcome outcome;
   uint32_t accepted_patches;
+  /**
+   * 0 signals coverage-driven enrollment: min 10, max 24; all nine zones lit.
+   * Center >= CENTER_LIT_FILL plus two core presses; outer >= OUTER_LIT_FILL.
+   * Safety ceiling completes at 24 even if some zones remain unlit.
+   */
   uint32_t target_patches;
   float match_score;
   float novel_ratio;
@@ -160,7 +176,9 @@ enum ElanpressStatus elanpress_core_frame_diff(const uint16_t *a,
                                                float *out_mean_abs_diff);
 
 /**
- * Only supported dimensions are 150x52; target 1..20. Returns NULL on error.
+ * Only supported dimensions are 150x52. Target 0 selects coverage-driven mode:
+ * min 10, max 24 accepted patches; complete when all nine zones are lit or at 24.
+ * Targets 1..=24 retain fixed-count completion. Returns NULL on error.
  */
 struct ElanpressEnrollSession *elanpress_enroll_new(uint32_t width,
                                                     uint32_t height,

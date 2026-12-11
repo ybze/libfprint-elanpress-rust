@@ -4,6 +4,7 @@
 #pragma once
 #include "elanpress.h"
 #include "fpi-print.h"
+#include "elanpress-coverage.h"
 
 static inline const gchar *
 elanpress_guidance_token (ElanpressGuidance guidance)

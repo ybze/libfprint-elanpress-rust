@@ -2,6 +2,7 @@
 #pragma once
 #include <stdint.h>
 #include "fprint.h"
+#include "elanpress-coverage.h"
 
 typedef enum {
   GUI_PHASE_CONNECTING, GUI_PHASE_PREPARING, GUI_PHASE_READY, GUI_PHASE_ENROLLING,
@@ -39,3 +40,7 @@ void gui_state_apply_progress_print (GuiState *s, int completed_stages, FpPrint 
 void gui_state_apply_retry_message (GuiState *s, const char *raw_message);
 void gui_state_apply_finger_status (GuiState *s, FpFingerStatusFlags status);
 const char *gui_guidance_label (GuiGuidance guidance);
+gboolean gui_state_coverage_driven (const GuiState *s);
+guint gui_state_lit_zones (const GuiState *s);
+guint gui_state_coverage_percent (const GuiState *s);
+void gui_state_enroll_complete (GuiState *s);

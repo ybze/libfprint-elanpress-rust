@@ -11,6 +11,8 @@ static gboolean mock_cancelled (FpDevice *);
 static GCancellable *mock_cancellable (FpDevice *);
 static void mock_finger_status (FpDevice *, FpFingerStatusFlags);
 static gint64 mock_time (void);
+static void mock_enroll_progress (FpDevice *, gint, FpPrint *, GError *);
+#define fpi_device_enroll_progress mock_enroll_progress
 #define fpi_usb_transfer_submit mock_submit
 #define fpi_usb_transfer_submit_sync mock_submit_sync
 #define fpi_device_action_is_cancelled mock_cancelled
@@ -18,6 +20,25 @@ static gint64 mock_time (void);
 #define fpi_device_report_finger_status mock_finger_status
 #define g_get_monotonic_time mock_time
 #include "elanpress.c"
+
+static guint last_progress;
+static void
+mock_enroll_progress (FpDevice *dev, gint pct, FpPrint *print, GError *error)
+{
+  (void) dev;
+  g_assert_no_error (error);
+  g_assert_cmpint (pct, >=, (gint) last_progress);
+  g_assert_cmpint (pct, <=, 100);
+  last_progress = pct;
+  g_assert_nonnull (print);
+  g_object_ref_sink (print);
+  g_autoptr(GVariant) data = NULL;
+  g_object_get (print, "fpi-data", &data, NULL);
+  g_assert_true (g_variant_is_of_type (data, G_VARIANT_TYPE ("(uuuyddd(ddddddddd))")));
+  g_autoptr(GVariant) target = g_variant_get_child_value (data, 2);
+  g_assert_cmpuint (g_variant_get_uint32 (target), ==, 0);
+  g_object_unref (print);
+}
 
 enum scenario { STEADY, MAX_FRAMES, MAX_TIME, SHORT_LIFT, EARLY_LIFT, CAL_STALL,
                 CAL_ERROR, CAL_BAD_STATUS, BAD_FRAME, CANCELLED, ZERO_DELTA, OLD_FW,
@@ -281,7 +302,8 @@ run_capture (enum scenario which, gboolean wait_for_lift)
     }
   g_clear_error (&capture_error);
   /* finalize must free live enrollment/burst/background resources too. */
-  self->enroll_session = elanpress_enroll_new (150, 52, ELANPRESS_ENROLL_STAGES);
+  self->enroll_session = elanpress_enroll_new (150, 52, 0);
+  g_assert_nonnull (self->enroll_session);
   self->templates = g_ptr_array_new_with_free_func (elanpress_template_destroy);
 }
 
@@ -340,7 +362,8 @@ main (int argc, char **argv)
   g_assert_cmpuint (off_polls, ==, 12);
   g_autoptr(FpiDeviceElanPress) self = g_object_new (fpi_device_elanpress_get_type (), NULL);
   ElanpressEnrollReport report = { .outcome = ELANPRESS_ENROLL_OUTCOME_ACCEPTED,
-                                  .accepted_patches = 1, .target_patches = ELANPRESS_ENROLL_STAGES };
+                                  .accepted_patches = 1, .target_patches = 0 };
+  g_assert_cmpint (FP_DEVICE_GET_CLASS (self)->nr_enroll_stages, ==, 100);
   guint8 grid[ELANPRESS_GRID_SIZE] = {0, 1, 4};
   FpPrint *progress = g_object_ref_sink (elanpress_progress_print (FP_DEVICE (self), &report, grid));
   FpImage *image = fp_print_get_image (progress);
@@ -354,6 +377,30 @@ main (int argc, char **argv)
   g_object_weak_ref (G_OBJECT (image), image_destroyed, &destroyed);
   g_object_unref (progress);
   g_assert_true (destroyed);
+  /* Drive the production stage mapper with growing, stalled and regressing
+   * telemetry; monotonic protection and both completion causes must reach 100. */
+  for (guint count = 1; count <= 24; count++) {
+    report.accepted_patches = count;
+    for (guint z = 0; z < 9; z++)
+      report.sector_fill[z] = count % 2 ? .1f : .3f;
+    report.outcome = count == 24 ? ELANPRESS_ENROLL_OUTCOME_COMPLETED : ELANPRESS_ENROLL_OUTCOME_ACCEPTED;
+    elanpress_report_enroll_progress (self, &report, grid);
+    g_assert_cmpuint (self->enroll_stage, ==, last_progress);
+    if (count < 24)
+      g_assert_cmpuint (last_progress, <=, 99);
+  }
+  g_assert_cmpuint (last_progress, ==, 100);
+  self->enroll_stage = last_progress = 0;
+  report.accepted_patches = 10;
+  report.sector_fill[0] = (float) CENTER_LIT_FILL;
+  for (guint z = 1; z < 9; z++)
+    report.sector_fill[z] = (float) OUTER_LIT_FILL;
+  report.outcome = ELANPRESS_ENROLL_OUTCOME_ACCEPTED;
+  elanpress_report_enroll_progress (self, &report, grid);
+  g_assert_cmpuint (last_progress, ==, 99);
+  report.outcome = ELANPRESS_ENROLL_OUTCOME_COMPLETED;
+  elanpress_report_enroll_progress (self, &report, grid);
+  g_assert_cmpuint (last_progress, ==, 100);
   g_object_unref (cancellable);
   g_print ("PASS: real adapter SSM: steady/max-frames/max-time/lift, calibration order/skip/stall/error, malformed frames, cancellation, progress image ownership\n");
   return 0;

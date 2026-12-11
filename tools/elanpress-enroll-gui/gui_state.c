@@ -16,13 +16,56 @@ gui_guidance_label (GuiGuidance guidance)
   return (guint) guidance < G_N_ELEMENTS (labels) ? labels[guidance] : labels[0];
 }
 
+gboolean
+gui_state_coverage_driven (const GuiState *s)
+{
+  return s->target_stages == 0 || s->target_stages == 100;
+}
+
+guint
+gui_state_lit_zones (const GuiState *s)
+{
+  return elanpress_lit_zones (s->sector_fill, s->accepted_stages);
+}
+
+guint
+gui_state_coverage_percent (const GuiState *s)
+{
+  return elanpress_coverage_percent_values (s->sector_fill, s->accepted_stages,
+                                           s->phase == GUI_PHASE_ENROLL_COMPLETE);
+}
+
+void
+gui_state_enroll_complete (GuiState *s)
+{
+  s->phase = GUI_PHASE_ENROLL_COMPLETE;
+  s->finger_prompt = GUI_FINGER_NONE;
+  s->next_guidance = GUI_GUIDANCE_COMPLETE;
+  gboolean full = gui_state_lit_zones (s) == 9;
+  g_strlcpy (s->headline, full ? "All set! Full fingerprint covered" : "All set! Fingerprint enrolled", sizeof s->headline);
+  gboolean capped = gui_state_coverage_driven (s) && !full;
+  g_strlcpy (s->detail, capped ?
+             "Enrollment limit reached. Some areas remain dim; test your print or enroll again." :
+             "Click Test Verify below to try unlocking", sizeof s->detail);
+}
+
 static void
 enrollment_hint (GuiState *s)
 {
-  gboolean center = s->accepted_stages < 3;
-  g_strlcpy (s->headline, center ? "Lift and rest your finger" : "Great! Now scan the edges", sizeof s->headline);
-  g_strlcpy (s->detail, center ? "Press the center of your finger naturally" :
-             "Slightly shift or tilt your finger to light up the dim areas", sizeof s->detail);
+  if (gui_state_coverage_driven (s)) {
+    gboolean center = !elanpress_zone_lit (0, s->sector_fill[0], s->accepted_stages);
+    gboolean full = gui_state_lit_zones (s) == 9;
+    g_strlcpy (s->headline, center ? "Lift and rest your finger" : full ?
+               "Almost done — one more tap" : "Light up the remaining dim areas", sizeof s->headline);
+    g_strlcpy (s->detail, center ? "Press the center of your finger to light up the core" : full ?
+               "Rest your finger once more to finalize" :
+               "Shift or tilt your finger to cover the highlighted region", sizeof s->detail);
+  } else {
+    gboolean center = s->accepted_stages < 3;
+    g_strlcpy (s->headline, center ? "Lift and rest your finger" : "Great! Now scan the edges", sizeof s->headline);
+    g_strlcpy (s->detail, center ? "Press the center of your finger naturally" :
+               "Slightly shift or tilt your finger to light up the dim areas", sizeof s->detail);
+  }
 }
 
 void
@@ -39,7 +82,7 @@ void
 gui_state_init (GuiState *s, const char *finger_name, uint32_t target_stages)
 {
   memset (s, 0, sizeof *s);
-  s->target_stages = target_stages ? target_stages : 12;
+  s->target_stages = target_stages == 100 ? 0 : target_stages;
   g_strlcpy (s->finger_name, finger_name ? finger_name : "right-middle", sizeof s->finger_name);
   gui_state_begin_prepare (s, FALSE);
 }
@@ -52,7 +95,8 @@ gui_state_apply_progress_print (GuiState *s, int completed_stages, FpPrint *prin
   s->retry_active = FALSE;
   s->retry_border = FALSE;
   s->feedback_us = g_get_monotonic_time ();
-  s->accepted_stages = MIN ((guint) MAX (0, completed_stages), s->target_stages);
+  if (!gui_state_coverage_driven (s))
+    s->accepted_stages = MIN ((guint) MAX (0, completed_stages), s->target_stages);
   if (print) {
     FpImage *image = fp_print_get_image (print);
     if (image && fp_image_get_width (image) == 80 && fp_image_get_height (image) == 48) {
@@ -72,7 +116,10 @@ gui_state_apply_progress_print (GuiState *s, int completed_stages, FpPrint *prin
                    &guidance, &x, &y, &angle, &sectors);
     /* Telemetry is diagnostic, never a matching or persistence decision. */
     (void) outcome;
-    if (target > 0 && target <= 1000) {
+    if (target == 0) {
+      s->target_stages = 0;
+      s->accepted_stages = MIN (accepted, COVERAGE_MAX_PATCHES);
+    } else if (target <= 24) {
       s->target_stages = target;
       s->accepted_stages = MIN (accepted, target);
     }

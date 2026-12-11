@@ -24,7 +24,7 @@ nix develop --offline -c target/gui/elanpress-enroll-gui \
 
 The shell includes GTK4, Cairo, Pango and desktop GSettings schemas for Wayland /
 Hyprland. `--demo-render` does **not** initialize GTK, construct an `FpContext`,
-enumerate devices or access USB. It renders synthetic 7/12 telemetry and an
+enumerate devices or access USB. It renders synthetic coverage-driven (`target=0`) telemetry and an
 80x48 coverage image through real `FpPrint`/`FpImage` objects. Its parent output
 directory must exist. Only these **synthetic** PNGs may live outside `private/`.
 
@@ -34,7 +34,7 @@ For an interactive simulation, manually run (not part of automated verification)
 ./scripts/run-enroll-gui.sh --demo-window
 ```
 
-This steps PREPARING / PLACE / HOLD STILL / LIFT through 12 synthetic stages, then
+This steps PREPARING / PLACE / HOLD STILL / LIFT through ten synthetic presses, then
 enables a simulated Test Verify. It never constructs a device context or reads/writes
 print storage. The script skips even sysfs/ACL inspection for demo/help modes.
 
@@ -55,28 +55,45 @@ until the driver reports NEEDED after calibration, LED and active background.
 Then it immediately shows PLACE FINGER. During capture NEEDED|PRESENT means HOLD
 STILL, PRESENT alone means LIFT FINGER; ten clear frames return to PLACE.
 
-Scans 1–3 (accepted <3) show **Lift and rest your finger / Press the center of
-your finger naturally**. Then **Great! Now scan the edges / Slightly shift or tilt
-your finger to light up the dim areas**. No overlap is required for a quality tap.
+Coverage-driven enrollment has no fixed scan-count wording. `target_stages=0`
+(or libfprint `nr_enroll_stages=100`) selects the same thresholds and percentage
+formula as the core/adapter via **`driver/elanpress/elanpress-coverage.h`** and the
+generated Rust constants. Actual accepted count comes from telemetry, **never**
+from the percentage callback argument. The header reads e.g. **70% covered ·
+6 / 9 areas lit**; the bar follows PercentComplete/100. Before Completed it stays
+below 100%; successful completion reaches 100%. Explicit legacy fixed-target
+telemetry still renders scan-count progress.
+
+Until the Center is lit (**fill >=0.70 and >=2 accepted core presses**), show
+**Lift and rest your finger / Press the center of your finger to light up the
+core**. With dark outer sectors, show **Light up the remaining dim areas / Shift
+or tilt your finger to cover the highlighted region**. If 9/9 are lit before ten
+patches, show **Almost done — one more tap / Rest your finger once more to
+finalize**. No overlap is required for a quality tap.
 
 The canvas is a **vertical fingertip fingerprint**, eleven smooth curved ridge
 contours clipped inside an anatomical oval. Its inner core and eight outer
-segments directly encode the nine `sector_fill` values: unscanned ridges are slate
-`#334155`, enrolled ridges glow cyan `#22d3ee` / emerald `#10b981`, with intensity
-proportional to fill. A soft pulsing sky-blue halo highlights the next least-filled
-region, amber on retry. There are **no compass letters, motion arrows or rotated
-rectangular sensor outline**. The 80×48 density texture is a subtle glow clipped
-inside the fingertip, stretched to the illustrative oval; it is not a calibrated
-physical reconstruction. Disconnected masks have nominal guided positions.
+segments truthfully encode the nine `sector_fill` values: outer ridges remain
+dim slate **#2b384c below 0.35**, and switch to crisp luminous cyan **#22d3ee at
+>=0.35**. The core lights partially while filling and becomes full emerald
+**#10b981 at >=0.70** (and two accepted presses). A soft pulsing sky-blue halo
+highlights the next dark region, amber on retry. There are **no compass letters,
+motion arrows or rotated rectangular sensor outline**. The 80×48 density texture
+is a subtle clipped glow, not a calibrated physical reconstruction. Disconnected
+masks have nominal guided positions.
 
 Retry #N and the separate PLACE/HOLD/LIFT status pill stay visible; exact friendly
 reason text persists across lift and subsequent placement until the next completed
-press. Complete makes every ridge bright emerald with a checkmark and **All set!
-Fingerprint enrolled / Click Test Verify below to try unlocking**. Verify shows
+press. Full-coverage completion makes every ridge bright emerald with a checkmark
+and **All set! Full fingerprint covered / Click Test Verify below to try
+unlocking**. At the 24-patch safety ceiling the UI reports completion (100%) but
+**does not invent 9/9 lit areas**: remaining ridges stay dim and the detail says
+**Enrollment limit reached. Some areas remain dim; test your print or enroll
+again.** Verify shows
 full emerald **Matched!**, or red/amber feedback **Not recognized — try again**.
 The isolated tool never actually unlocks the system.
 
-After **12** accepted stages and successful private storage, select **Test Verify**
+After **9/9 lit + >=10 accepted patches** (or the 24-patch ceiling) and successful private storage, select **Test Verify**
 for a single-press match/no-match test in the same window. Repeat with Test Verify,
 or select **Re-enroll** to replace that finger only after successful enrollment.
 An unsuccessful re-enrollment leaves the old on-disk dictionary intact. Quality
@@ -93,10 +110,11 @@ For complete numerical diagnostics (manual hardware sessions only):
 ```sh
 umask 077
 G_MESSAGES_DEBUG=libfprint ./scripts/run-enroll-gui.sh --finger right-middle \
-  > private/gui-debug.log 2>&1
+  > private/gui-enroll/live-debug.log 2>&1
 ```
 
-The driver explicitly uses `G_LOG_DOMAIN="libfprint"`; no raw pixels are logged.
+The driver explicitly uses `G_LOG_DOMAIN="libfprint"`; GLib `g_debug` writes to
+**stdout**, hence `2>&1` is required to capture both streams. No raw pixels are logged.
 The launcher documents this environment switch instead of adding a log-path flag.
 
 ## Storage and isolation
@@ -145,7 +163,7 @@ manual screenshots or diagnostic logs from live sessions in `private/` too.
 `./scripts/build-gui-isolated.sh` builds to `target/gui/` with
 `gcc -Wall -Wextra -Werror`, explicitly linking and embedding an rpath for
 `work/elanpress/build-rust-nix/libfprint/libfprint-2.so`. It builds M3-2 locally if
-missing; there is no install step. Five `tests/test-gui-state.c` suites run both
+missing; there is no install step. Six `tests/test-gui-state.c` suites run both
 normally and under ASan/UBSan with leak detection (state/storage/fixture code is
 instrumented; upstream libfprint and the Rust static library are not):
 
@@ -156,19 +174,23 @@ instrumented; upstream libfprint and the Rust static library are not):
 4. Root refusal (test-only wrapped `geteuid`), traversal/link/type/mode guards,
    atomic replacement, multi-entry dictionary and genuine synthetic Rust
    `EPTPL001` -> `FP3` roundtrip through the exact example-reader schema.
-5. Subprocess headless render with DISPLAY/WAYLAND_DISPLAY unset; PNG signature,
+5. Coverage mode via target 0/100, monotonic progress, exact f32 threshold
+   boundaries, two-press Center floor, 98% at nine fully covered patches,
+   99% before completion, 100% afterwards, reinforcement and truthful cap feedback.
+6. Subprocess headless render with DISPLAY/WAYLAND_DISPLAY unset; PNG signature,
    nonempty data and 640x520 IHDR for all three preview modes.
 
-The script renders `target/gui/demo-preview.png` (7/12),
+The script renders `target/gui/demo-preview.png` (70%, 6/9 lit),
 `target/gui/demo-retry-preview.png` (amber halo + Retry #1 + PLACE FINGER), and
-`target/gui/demo-complete-preview.png` (12/12, emerald + checkmark), visually
+`target/gui/demo-complete-preview.png` (100%, 9/9 lit, emerald + checkmark), visually
 inspected without hardware, and checks `ldd` resolves
 libfprint to the local M3-2 library, not a system libfprint.
 
 Verified in the offline pinned Nix shell; GTK **4.24.1**, Cairo
-**1.18.6**; **58 Rust tests**, clippy `-D warnings`, `cargo fmt --check`; strict C
-build and **5/5 tests in both runs**, with no sanitizer/leak findings; valid
-640x520 PNG and local libfprint linkage. `flake.lock` is unchanged. No physical
+**1.18.6**; **62 Rust tests**, clippy `-D warnings`, `cargo fmt --check`; strict C
+build and **6/6 tests in both runs**, with no sanitizer/leak findings; valid
+640x520 PNGs (all three regenerated and visually inspected) and local libfprint linkage.
+Offline log: `private/coverage-gui-build.txt` (0600). `flake.lock` is unchanged. No physical
 USB access, interactive display, system auth changes, installation or commit was
 performed. Hardware cancellation/LED behavior, interactive Wayland behavior and
 real enrollment/verification accuracy still require manual acceptance; this is

@@ -3,7 +3,8 @@ use crate::Sessions;
 use elanpress_core::dataset::write_private_file;
 use elanpress_core::matcher::Matcher;
 use elanpress_core::mosaic::{
-    CanvasPose, EnrollOutcome, EnrollmentConfig, EnrollmentSession, process_record,
+    CanvasPose, EnrollOutcome, EnrollmentConfig, EnrollmentSession, GuidanceDirection,
+    coverage_percent, lit_zones, process_record,
 };
 use elanpress_core::preprocess::RidgeImage;
 use elanpress_core::template::{FingerTemplate, TemplatePatch};
@@ -25,6 +26,58 @@ fn transform(a: &RidgeImage, horizontal: bool, vertical: bool) -> RidgeImage {
     }
     b
 }
+/// Synthetic, independent textures force disconnected nominal placements. This
+/// tests coverage/UI geometry, NOT matching accuracy or physical reconstruction.
+fn synthetic_coverage_check(
+    reference: &RidgeImage,
+    report: &mut String,
+) -> Result<bool, Box<dyn Error>> {
+    let mut session = EnrollmentSession::new(EnrollmentConfig::coverage_driven())?;
+    let mut random = 0x1357_9bdfu32;
+    let mut last_pct = 0;
+    for press in 1..=24 {
+        let mut contact = reference.clone();
+        contact.mask = (0..7800)
+            .map(|i| {
+                let x = (i % 150) as f32 - 74.5;
+                let y = (i / 150) as f32 - 25.5;
+                (x / 65.).powi(2) + (y / 24.).powi(2) <= 1.
+            })
+            .collect();
+        for p in &mut contact.pixels {
+            random ^= random << 13;
+            random ^= random >> 17;
+            random ^= random << 5;
+            *p = (random as f64 / u32::MAX as f64 * 4. - 2.) as f32;
+        }
+        let step = session.feed_press(&contact);
+        let snap = &step.coverage;
+        let complete = step.outcome == EnrollOutcome::Completed;
+        let pct = coverage_percent(&snap.sector_fill, snap.accepted_patches, complete);
+        assert!(pct >= last_pct);
+        last_pct = pct;
+        writeln!(
+            report,
+            "SYNTHETIC press={press} outcome={:?} accepted={} lit_zones={} coverage_percent={pct} guidance={:?}",
+            step.outcome,
+            snap.accepted_patches,
+            lit_zones(&snap.sector_fill, snap.accepted_patches),
+            snap.next_guidance
+        )?;
+        if complete {
+            let bytes = session.template()?.to_bytes();
+            let decoded = FingerTemplate::from_bytes(&bytes)?;
+            let count = decoded.patches().len();
+            let frozen = session.feed_press(&contact);
+            return Ok(lit_zones(&snap.sector_fill, count) == 9
+                && (10..=24).contains(&count)
+                && pct == 100
+                && frozen.coverage.accepted_patches == count);
+        }
+    }
+    Ok(false)
+}
+
 pub fn run(sessions: &Sessions) -> Result<(), Box<dyn Error>> {
     let expected = [
         ("20261209-035709-right-middle", 15),
@@ -138,8 +191,7 @@ pub fn run(sessions: &Sessions) -> Result<(), Box<dyn Error>> {
         "FIDELITY max_abs_score_delta={max_delta:.9} identical_decisions={decisions_identical} false_accepts={fidelity_fa}/40 fidelity_under_0.005={}",
         max_delta < 0.005
     )?;
-    let config = EnrollmentConfig::default();
-    let target = config.target_patches;
+    let config = EnrollmentConfig::coverage_driven();
     let mut session = EnrollmentSession::new(config)?;
     let mut retries = [0usize; 3];
     let mut completed_at = None;
@@ -157,7 +209,7 @@ pub fn run(sessions: &Sessions) -> Result<(), Box<dyn Error>> {
         }
         writeln!(
             report,
-            "ENROLL A{} {:?} accepted={} score={:.9} novelty={:.6} pose=({:.3},{:.3},{:.3}) coverage_cells={} progress={:.6} sectors={:?} guidance={:?}",
+            "ENROLL A{} {:?} accepted={} score={:.9} novelty={:.6} pose=({:.3},{:.3},{:.3}) coverage_cells={} progress={:.6} sectors={:?} guidance={:?} lit_zones={} coverage_percent={}",
             i + 1,
             step.outcome,
             step.coverage.accepted_patches,
@@ -169,8 +221,32 @@ pub fn run(sessions: &Sessions) -> Result<(), Box<dyn Error>> {
             step.coverage.total_covered_cells,
             step.coverage.progress,
             step.coverage.sector_fill,
-            step.coverage.next_guidance
+            step.coverage.next_guidance,
+            lit_zones(&step.coverage.sector_fill, step.coverage.accepted_patches),
+            coverage_percent(
+                &step.coverage.sector_fill,
+                step.coverage.accepted_patches,
+                step.outcome == EnrollOutcome::Completed
+            )
         )?;
+        if i == 5 {
+            // A6 is a guided disconnected edge: exact re-presses must never
+            // invent coverage in the next dark zone or consume more patches.
+            for repeat in 1..=2 {
+                let retry = session.feed_press(image);
+                let unchanged = retry.outcome == EnrollOutcome::RetryMoveFinger
+                    && retry.coverage.cells == step.coverage.cells
+                    && retry.coverage.accepted_patches == step.coverage.accepted_patches;
+                writeln!(
+                    report,
+                    "REPEAT_EDGE A6 repeat={repeat} outcome={:?} accepted={} unchanged={unchanged}",
+                    retry.outcome, retry.coverage.accepted_patches
+                )?;
+                if !unchanged {
+                    return Err("repeated edge press changed enrollment coverage".into());
+                }
+            }
+        }
     }
     writeln!(
         report,
@@ -186,13 +262,13 @@ pub fn run(sessions: &Sessions) -> Result<(), Box<dyn Error>> {
     let decode_ms = start.elapsed().as_secs_f64() * 1000.;
     writeln!(
         report,
-        "MOSAIC accepted={}/{target} from_A=15 first_complete_at_A={} retries_quality={} retries_overlap={} retries_duplicate={} completed={} bytes={} construct_serialize_ms={encode_ms:.3} deserialize_precompute_ms={decode_ms:.3}",
+        "MOSAIC accepted={} target=0 min=10 max=24 from_A=15 first_complete_at_A={} retries_quality={} retries_overlap={} retries_duplicate={} completed={} bytes={} construct_serialize_ms={encode_ms:.3} deserialize_precompute_ms={decode_ms:.3}",
         stitched.patches().len(),
         completed_at.unwrap_or(0),
         retries[0],
         retries[1],
         retries[2],
-        stitched.patches().len() >= target,
+        session.snapshot().next_guidance == GuidanceDirection::Complete,
         bytes.len()
     )?;
     let mut mosaic_fa = 0;
@@ -260,7 +336,10 @@ pub fn run(sessions: &Sessions) -> Result<(), Box<dyn Error>> {
         && decisions_identical
         && fidelity_fa == 0
         && mosaic_fa == 0
-        && stitched.patches().len() == target
+        && (10..=24).contains(&stitched.patches().len())
+        && session.snapshot().next_guidance == GuidanceDirection::Complete
+        && lit_zones(&session.snapshot().sector_fill, stitched.patches().len()) == 9
+        && synthetic_coverage_check(&images[0], &mut report)?
         && tar == 10;
     writeln!(
         report,

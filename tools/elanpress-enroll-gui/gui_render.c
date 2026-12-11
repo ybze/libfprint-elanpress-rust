@@ -133,7 +133,8 @@ ridges (cairo_t *cr, guint rgb, double alpha, double width)
 static void
 finger (cairo_t *cr, const GuiState *s, guint accent)
 {
-  gboolean success = s->phase == GUI_PHASE_ENROLL_COMPLETE || s->phase == GUI_PHASE_VERIFY_MATCH;
+  gboolean success = (s->phase == GUI_PHASE_ENROLL_COMPLETE && gui_state_lit_zones (s) == 9) ||
+                     s->phase == GUI_PHASE_VERIFY_MATCH;
   gboolean failed = s->phase == GUI_PHASE_VERIFY_NO_MATCH || s->phase == GUI_PHASE_ERROR;
   cairo_save (cr);
   oval (cr, 94, 133);
@@ -144,19 +145,20 @@ finger (cairo_t *cr, const GuiState *s, guint accent)
   heatmap (cr, s);
   cairo_pop_group_to_source (cr);
   cairo_paint_with_alpha (cr, .22);
-  ridges (cr, 0x334155, 1, 2.6);
+  ridges (cr, 0x2b384c, 1, 2.6);
   for (guint z = 0; z < 9; z++) {
     double fill = CLAMP (s->sector_fill[z], 0., 1.);
+    gboolean lit = elanpress_zone_lit (z, fill, s->accepted_stages);
     cairo_save (cr);
     region_clip (cr, z);
-    if (success || failed || fill > 0) {
+    if (success || failed || lit || (z == 0 && fill > 0)) {
       guint rgb = success ? 0x10b981 : failed ? 0xfb7185 : z == 0 ? 0x10b981 : 0x22d3ee;
-      double light = success || failed ? 1 : MIN (1., fill * 1.6);
+      double light = success || failed || lit ? 1 : .45 * MIN (1., fill / (float) CENTER_LIT_FILL);
       ridges (cr, rgb, light * .07, 14);
       ridges (cr, rgb, light * .16, 7);
       ridges (cr, rgb, light, 2.8);
     }
-    if (!success && !failed && z == (guint) s->next_guidance) {
+    if (!success && !failed && (!lit || s->retry_active) && z == (guint) s->next_guidance) {
       double pulse = .5 + .5 * sin (g_get_monotonic_time () / 450000.);
       double a = -PI / 2 + (z - 1.) * PI / 4;
       double x = z ? 66 * cos (a) : 0, y = z ? 94 * sin (a) : 0;
@@ -235,8 +237,15 @@ gui_render_canvas (cairo_t *cr, int width, int height, const GuiState *s)
     pill = "PLACE FINGER";
   else if (s->phase == GUI_PHASE_READY)
     pill = "READY";
-  double fraction = s->target_stages ? CLAMP ((double) s->accepted_stages / s->target_stages, 0., 1.) : 0;
-  g_snprintf (progress, sizeof progress, "%u / %u scans accepted   %.0f%%", s->accepted_stages, s->target_stages, fraction * 100);
+  double fraction;
+  if (gui_state_coverage_driven (s)) {
+    guint pct = gui_state_coverage_percent (s);
+    fraction = pct / 100.;
+    g_snprintf (progress, sizeof progress, "%u%% covered  ·  %u / 9 areas lit", pct, gui_state_lit_zones (s));
+  } else {
+    fraction = CLAMP ((double) s->accepted_stages / MAX (1u, s->target_stages), 0., 1.);
+    g_snprintf (progress, sizeof progress, "%u / %u scans accepted   %.0f%%", s->accepted_stages, s->target_stages, fraction * 100);
+  }
   text (cr, 44, 400, 285, progress, 12, FALSE, 0xcbd5e1);
   if (s->retry_count > 0) {
     char badge[40];

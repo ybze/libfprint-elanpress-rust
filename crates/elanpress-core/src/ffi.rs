@@ -181,6 +181,9 @@ pub struct ElanpressTemplate {
 pub struct ElanpressEnrollReport {
     pub outcome: ElanpressEnrollOutcome,
     pub accepted_patches: u32,
+    /// 0 signals coverage-driven enrollment: min 10, max 24; all nine zones lit.
+    /// Center >= CENTER_LIT_FILL plus two core presses; outer >= OUTER_LIT_FILL.
+    /// Safety ceiling completes at 24 even if some zones remain unlit.
     pub target_patches: u32,
     pub match_score: f32,
     pub novel_ratio: f32,
@@ -219,7 +222,9 @@ fn ptr_ok<T>(p: *const T, n: usize) -> bool {
 fn guarded(f: impl FnOnce() -> ElanpressStatus) -> ElanpressStatus {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(ElanpressStatus::InvalidArg)
 }
-/// Only supported dimensions are 150x52; target 1..20. Returns NULL on error.
+/// Only supported dimensions are 150x52. Target 0 selects coverage-driven mode:
+/// min 10, max 24 accepted patches; complete when all nine zones are lit or at 24.
+/// Targets 1..=24 retain fixed-count completion. Returns NULL on error.
 #[unsafe(no_mangle)]
 pub extern "C" fn elanpress_enroll_new(
     width: u32,
@@ -230,9 +235,16 @@ pub extern "C" fn elanpress_enroll_new(
         if width != 150 || height != 52 {
             return std::ptr::null_mut();
         }
-        let config = EnrollmentConfig {
-            target_patches: target_patches as usize,
-            ..Default::default()
+        let config = if target_patches == 0 {
+            EnrollmentConfig::coverage_driven()
+        } else if target_patches <= 24 {
+            EnrollmentConfig {
+                target_patches: target_patches as usize,
+                max_patches: 24,
+                ..Default::default()
+            }
+        } else {
+            return std::ptr::null_mut();
         };
         EnrollmentSession::new(config).map_or(std::ptr::null_mut(), |inner| {
             Box::into_raw(Box::new(ElanpressEnrollSession { inner }))

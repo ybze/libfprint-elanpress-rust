@@ -410,6 +410,16 @@ elanpress_wait_for_lift (FpiDeviceElanPress *self)
   fpi_device_report_finger_status (FP_DEVICE (self), FP_FINGER_STATUS_PRESENT);
 }
 
+/* Accepted progress is PercentComplete; retries reuse this stage unchanged. */
+static void
+elanpress_report_enroll_progress (FpiDeviceElanPress *self, const ElanpressEnrollReport *report,
+                                 const guint8 *grid)
+{
+  self->enroll_stage = MAX (self->enroll_stage, MAX (1u, elanpress_coverage_percent (report)));
+  fpi_device_enroll_progress (FP_DEVICE (self), self->enroll_stage,
+                              elanpress_progress_print (FP_DEVICE (self), report, grid), NULL);
+}
+
 /* Numerical diagnostics only: no frames, templates or pixel values. */
 static void
 elanpress_press_summary (FpiDeviceElanPress *self, const char *action, guint stage,
@@ -451,9 +461,7 @@ elanpress_enroll_touch_done (FpiSsm *ssm, FpDevice *dev, GError *error)
     {
       elanpress_press_summary (self, "enroll", report.accepted_patches, report.outcome,
                                report.match_score, report.novel_ratio, report.contact_fraction);
-      self->enroll_stage = report.accepted_patches;
-      fpi_device_enroll_progress (dev, report.accepted_patches,
-                                  elanpress_progress_print (dev, &report, grid), NULL);
+      elanpress_report_enroll_progress (self, &report, grid);
       if (fpi_device_action_is_cancelled (dev))
         {
           elanpress_finish (dev, NULL, g_error_new_literal (G_IO_ERROR, G_IO_ERROR_CANCELLED,
@@ -486,7 +494,7 @@ elanpress_enroll_touch_done (FpiSsm *ssm, FpDevice *dev, GError *error)
       g_autofree gchar *message = elanpress_retry_message (&report);
       FpDeviceRetry retry = report.outcome == ELANPRESS_ENROLL_OUTCOME_RETRY_MOVE_FINGER ?
         FP_DEVICE_RETRY_REMOVE_FINGER : FP_DEVICE_RETRY_CENTER_FINGER;
-      fpi_device_enroll_progress (dev, report.accepted_patches, NULL,
+      fpi_device_enroll_progress (dev, self->enroll_stage, NULL,
                                   fpi_device_retry_new_msg (retry, "%s", message));
     }
   elanpress_capture_touch (self, elanpress_enroll_touch_done);
@@ -500,7 +508,7 @@ elanpress_enroll (FpDevice *dev)
   self->calib_attempts = 0;
   self->calib_busy = FALSE;
   self->enroll_stage = self->finger_off_frames = 0;
-  self->enroll_session = elanpress_enroll_new (self->frame_width, self->frame_height, ELANPRESS_ENROLL_STAGES);
+  self->enroll_session = elanpress_enroll_new (self->frame_width, self->frame_height, 0);
   if (!self->enroll_session)
     {
       fpi_device_enroll_complete (dev, NULL, fpi_device_error_new_msg (FP_DEVICE_ERROR_GENERAL, "Cannot create Rust enrollment session"));

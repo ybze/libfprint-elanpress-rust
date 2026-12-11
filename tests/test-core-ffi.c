@@ -5,6 +5,11 @@
 #include <stdio.h>
 #include <string.h>
 
+_Static_assert (ELANPRESS_CORE_API_VERSION == 2, "ABI v2");
+_Static_assert (sizeof (ElanpressEnrollReport) == 88, "ABI v2 report layout");
+_Static_assert (offsetof (ElanpressEnrollReport, sector_fill) == 44, "ABI v2 sector offset");
+_Static_assert (ELANPRESS_ENROLL_OUTCOME_COMPLETED == 1, "ABI v2 outcome");
+
 #define NPIX (150 * 52)
 #define NFRAMES 5
 static uint16_t frames[NPIX * NFRAMES];
@@ -37,10 +42,18 @@ static void
 mosaic_flow (void)
 {
   assert (elanpress_enroll_new (149, 52, 2) == NULL);
-  assert (elanpress_enroll_new (150, 52, 0) == NULL);
+  ElanpressEnrollSession *coverage = elanpress_enroll_new (150, 52, 0);
+  assert (coverage);
+  ridges (0, 0, 0, 0, 0);
+  ElanpressEnrollReport coverage_report = {0};
+  assert (elanpress_enroll_feed_frames (coverage, frames, times, NFRAMES, NULL,
+                                      &coverage_report, NULL, 0) == ELANPRESS_STATUS_OK);
+  assert (coverage_report.target_patches == 0 && coverage_report.accepted_patches == 1);
+  assert (coverage_report.outcome == ELANPRESS_ENROLL_OUTCOME_ACCEPTED);
+  elanpress_enroll_free (coverage);
   assert (elanpress_enroll_new (150, 52, 33) == NULL);
-  assert (elanpress_enroll_new (150, 52, 21) == NULL);
-  ElanpressEnrollSession *max_target = elanpress_enroll_new (150, 52, 20);
+  assert (elanpress_enroll_new (150, 52, 25) == NULL);
+  ElanpressEnrollSession *max_target = elanpress_enroll_new (150, 52, 24);
   assert (max_target);
   elanpress_enroll_free (max_target);
   ElanpressEnrollSession *session = elanpress_enroll_new (150, 52, 2);

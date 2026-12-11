@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Diagnostics: G_MESSAGES_DEBUG=libfprint ./scripts/run-enroll-gui.sh ...
-# libfprint uses G_LOG_DOMAIN="libfprint"; keep redirected live logs in private/ (0600).
+# GLib g_debug goes to stdout (not stderr); capture BOTH for full diagnostics:
+# G_MESSAGES_DEBUG=libfprint ./scripts/run-enroll-gui.sh --finger right-middle > private/gui-enroll/live-debug.log 2>&1
+# Keep redirected logs in private/ (0600); libfprint uses G_LOG_DOMAIN="libfprint".
 # Isolated manual launcher. Demo/help paths never inspect USB, not even sysfs.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)

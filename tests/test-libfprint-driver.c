@@ -81,6 +81,66 @@ check_guidance (void)
   g_assert_cmpuint (elanpress_grid_gray (255), ==, 255);
 }
 
+/* Distinct synthetic ridge fields exercise disconnected edge placements; this
+ * is a geometry/ABI fixture, never a security or enrollment-identity test. */
+static void
+coverage_frames (guint press)
+{
+  double a = press * 1.13, sn = sin (a), cs = cos (a);
+  for (guint y = 0; y < 52; y++)
+    for (guint x = 0; x < 150; x++) {
+      double xx = x - 74.5, yy = y - 25.5;
+      double u = cs * xx + sn * yy, v = -sn * xx + cs * yy;
+      double phase = u / (6. + .17 * press) + .0017 * v * v + .0008 * u * v;
+      frames[y * 150 + x] = (guint16) lround (6000 + 500 * sin (2 * G_PI * phase)
+        + 110 * sin (u * 1.4 + v * .7) * cos (u * .04 + v * .12));
+    }
+  for (guint k = 1; k < 5; k++)
+    memcpy (frames + k * ELANPRESS_PIXELS, frames, ELANPRESS_PIXELS * sizeof (guint16));
+}
+
+static void
+check_coverage_enrollment (guint target)
+{
+  ElanpressEnrollSession *session = elanpress_enroll_new (150, 52, target);
+  ElanpressEnrollReport r = {0};
+  guint pct = 0;
+  g_assert_nonnull (session);
+  for (guint press = 0; press < 80; press++) {
+    coverage_frames (press);
+    g_assert_cmpint (elanpress_enroll_feed_frames (session, frames, times, 5, NULL,
+                     &r, NULL, 0), ==, ELANPRESS_STATUS_OK);
+    guint next = elanpress_coverage_percent (&r);
+    g_assert_cmpuint (next, >=, pct);
+    pct = next;
+    g_assert_cmpuint (r.target_patches, ==, target);
+    g_assert_cmpuint (r.accepted_patches, <=, 24);
+    if (r.outcome == ELANPRESS_ENROLL_OUTCOME_COMPLETED)
+      break;
+    g_assert_cmpuint (pct, <=, 99);
+  }
+  g_assert_cmpint (r.outcome, ==, ELANPRESS_ENROLL_OUTCOME_COMPLETED);
+  g_assert_cmpuint (pct, ==, 100);
+  g_assert_cmpuint (r.accepted_patches, >=, 10);
+  if (target == 0) {
+    double fill[9];
+    for (guint i = 0; i < 9; i++) fill[i] = r.sector_fill[i];
+    g_assert_true (elanpress_lit_zones (fill, r.accepted_patches) == 9 || r.accepted_patches == 24);
+  } else
+    g_assert_cmpuint (r.accepted_patches, ==, 24);
+  guint8 *blob = NULL;
+  uintptr_t len = 0;
+  g_assert_cmpint (elanpress_enroll_export_template (session, &blob, &len), ==, ELANPRESS_STATUS_OK);
+  g_assert_cmpuint (len, ==, 22 + 8803 * r.accepted_patches);
+  ElanpressTemplate *tpl = NULL;
+  g_assert_cmpint (elanpress_template_from_bytes (blob, len, &tpl), ==, ELANPRESS_STATUS_OK);
+  g_assert_cmpuint (elanpress_template_patch_count (tpl), ==, r.accepted_patches);
+  elanpress_template_free (tpl);
+  elanpress_buffer_free (blob, len);
+  elanpress_enroll_free (session);
+}
+
+
 static void
 check_template_roundtrip (void)
 {
@@ -195,6 +255,8 @@ main (int argc, char **argv)
   g_assert_cmpuint (elanpress_core_api_version (), >=, 2);
   check_guidance ();
   check_template_roundtrip ();
+  check_coverage_enrollment (0);
+  check_coverage_enrollment (24);
   g_assert_cmpint (dlclose (handle), ==, 0);
   g_print ("PASS: isolated load/context, zero-background touch, EPTPL001/FP3 v2 roundtrip, guidance/telemetry, v1/corrupt rejection\n");
   return 0;

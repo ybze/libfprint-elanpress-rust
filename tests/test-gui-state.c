@@ -28,25 +28,25 @@ check_progress (void)
 {
   GuiState s;
   gui_state_init (&s, NULL, 0);
-  g_assert_cmpuint (s.target_stages, ==, 12);
+  g_assert_cmpuint (s.target_stages, ==, 0);
   g_assert_cmpint (s.phase, ==, GUI_PHASE_PREPARING);
   g_assert_cmpstr (s.detail, ==, "Keep your finger off the sensor for a moment");
   g_assert_cmpstr (s.finger_name, ==, "right-middle");
   g_autoptr(FpPrint) print = gui_demo_progress (8);
   gui_state_apply_progress_print (&s, 7, print);
   g_assert_cmpuint (s.accepted_stages, ==, 8); /* telemetry authoritative */
-  g_assert_cmpuint (s.target_stages, ==, 12);
+  g_assert_cmpuint (s.target_stages, ==, 0);
   g_assert_cmpint (s.next_guidance, >=, GUI_GUIDANCE_UP);
   g_assert_cmpint (s.next_guidance, <=, GUI_GUIDANCE_UP_LEFT);
   for (guint i = 1; i < 9; i++)
     g_assert_cmpfloat (s.sector_fill[s.next_guidance], <=, s.sector_fill[i]);
   g_assert_true (s.has_last_pose);
-  g_assert_cmpfloat (s.last_x, ==, -12);
-  g_assert_cmpfloat (s.last_y, ==, 31);
-  g_assert_cmpfloat (s.last_angle_deg, ==, -12);
+  g_assert_cmpfloat (s.last_x, ==, -55);
+  g_assert_cmpfloat (s.last_y, ==, 34);
+  g_assert_cmpfloat (s.last_angle_deg, ==, 0);
   g_assert_cmpint (s.finger_prompt, ==, GUI_FINGER_LIFT);
-  g_assert_cmpstr (s.headline, ==, "Great! Now scan the edges");
-  g_assert_cmpstr (s.detail, ==, "Slightly shift or tilt your finger to light up the dim areas");
+  g_assert_cmpstr (s.headline, ==, "Light up the remaining dim areas");
+  g_assert_cmpstr (s.detail, ==, "Shift or tilt your finger to cover the highlighted region");
   g_assert_cmpint (s.feedback_us, >, 0);
   gsize len;
   const guchar *pixels = fp_image_get_data (fp_print_get_image (print), &len);
@@ -64,7 +64,7 @@ check_progress (void)
   }
   g_object_set (print, "fpi-data", g_variant_new_string ("malformed"), NULL);
   gui_state_apply_progress_print (&s, -1, print);
-  g_assert_cmpuint (s.accepted_stages, ==, 0);
+  g_assert_cmpuint (s.accepted_stages, ==, 8); /* percentage is never a patch count */
   g_object_set (print, "fpi-data", g_variant_new ("(uuuyddd(ddddddddd))", 0u, 90u, 15u, 255,
                 NAN, INFINITY, 400., NAN, -1., 2., 0., 0., 0., 0., 0., 0.), NULL);
   gui_state_apply_progress_print (&s, 90, print);
@@ -82,9 +82,52 @@ check_progress (void)
   gui_demo_state (&s, "left-index", 12);
   g_assert_cmpint (s.phase, ==, GUI_PHASE_ENROLL_COMPLETE);
   g_assert_cmpint (s.next_guidance, ==, GUI_GUIDANCE_COMPLETE);
-  g_assert_cmpstr (s.headline, ==, "All set! Fingerprint enrolled");
+  g_assert_cmpstr (s.headline, ==, "All set! Full fingerprint covered");
   g_assert_cmpstr (s.detail, ==, "Click Test Verify below to try unlocking");
 }
+
+static void
+check_coverage (void)
+{
+  GuiState s;
+  gui_state_init (&s, NULL, 100);
+  g_assert_true (gui_state_coverage_driven (&s));
+  g_assert_cmpuint (s.target_stages, ==, 0);
+  g_assert_cmpuint (gui_state_coverage_percent (&s), ==, 0);
+  guint previous = 0;
+  for (guint stage = 1; stage <= 10; stage++) {
+    gui_demo_state (&s, NULL, stage);
+    guint pct = gui_state_coverage_percent (&s);
+    g_assert_cmpuint (pct, >=, previous);
+    g_assert_cmpuint (pct, <=, stage < 10 ? 99 : 100);
+    previous = pct;
+  }
+  g_assert_cmpuint (previous, ==, 100);
+  g_assert_cmpuint (gui_state_lit_zones (&s), ==, 9);
+  g_assert_cmpuint (s.accepted_stages, ==, 10);
+  /* Exact f32 telemetry boundaries, including the two-core-press rule. */
+  s.sector_fill[0] = (float) CENTER_LIT_FILL;
+  for (guint i = 1; i < 9; i++) s.sector_fill[i] = (float) OUTER_LIT_FILL;
+  s.phase = GUI_PHASE_ENROLLING;
+  s.accepted_stages = 1;
+  g_assert_cmpuint (gui_state_lit_zones (&s), ==, 8);
+  s.accepted_stages = 9;
+  g_assert_cmpuint (gui_state_lit_zones (&s), ==, 9);
+  g_assert_cmpuint (gui_state_coverage_percent (&s), ==, 98);
+  gui_state_apply_progress_print (&s, 98, NULL);
+  g_assert_cmpuint (s.accepted_stages, ==, 9);
+  g_assert_cmpstr (s.headline, ==, "Almost done — one more tap");
+  s.accepted_stages = 10;
+  g_assert_cmpuint (gui_state_coverage_percent (&s), ==, 99);
+  s.sector_fill[3] = .349;
+  g_assert_cmpuint (gui_state_lit_zones (&s), ==, 8);
+  s.accepted_stages = 24;
+  gui_state_enroll_complete (&s);
+  g_assert_cmpuint (gui_state_coverage_percent (&s), ==, 100);
+  g_assert_cmpuint (gui_state_lit_zones (&s), ==, 8); /* cap never invents lit areas */
+  g_assert_nonnull (strstr (s.detail, "Some areas remain dim"));
+}
+
 
 static void
 check_retry (void)
@@ -327,6 +370,7 @@ main (int argc, char **argv)
   umask (0077);
   g_test_init (&argc, &argv, NULL);
   g_test_add_func ("/gui/progress", check_progress);
+  g_test_add_func ("/gui/coverage", check_coverage);
   g_test_add_func ("/gui/retry", check_retry);
   g_test_add_func ("/gui/finger-status", check_finger);
   g_test_add_func ("/gui/storage", check_storage);
