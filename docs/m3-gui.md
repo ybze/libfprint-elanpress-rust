@@ -1,85 +1,96 @@
-# M3-3: two-phase countless enrollment and isolated verification
+# M3-3: native light enrollment and isolated verification
 
-C/GTK4 around the isolated driver. Zero crates.io dependencies, unchanged C ABI
-v2/report layouts/GVariant telemetry/private storage, strict **score >0.70**.
-No physical USB, system installation, fprintd/PAM changes or git commit.
+C/GTK4 around the isolated M3-2 driver. Unchanged C ABI v2, telemetry, private
+FP3 storage and strict **score >0.70**. No system authentication integration.
 
-## Build and synthetic previews
+## Offline verification and previews
 
 ```sh
-nix develop --offline -c ./scripts/build-libfprint-isolated.sh
 nix develop --offline -c ./scripts/build-gui-isolated.sh
+nix develop --offline -c cargo test --workspace --offline
 ```
 
-Both builds are local-only. The GUI build uses `-Wall -Wextra -Werror`, passes
-**6/6 state/storage/headless suites** normally and with ASan/UBSan/leak detection,
-and verifies isolated linkage with `ldd`. Rust/upstream libraries themselves are
-not sanitizer-instrumented. All four **640×520 synthetic-only** PNGs were visually
-inspected:
+Verified: zero-warning `gcc -Wall -Wextra -Werror` build; **6/6 GUI suites** both
+normally and with ASan/UBSan/leak detection; `ldd` resolves local
+`work/elanpress/build-rust-nix/libfprint/libfprint-2.so`; **64/64 Rust tests**.
+Rust/upstream libraries and the PNG-rendering subprocess are not sanitizer-instrumented.
+The script checks PNG IHDR, exact light background and state palettes. All four
+**520×504 synthetic canvas previews** were visually inspected:
 
 | Path | State |
 |---|---|
-| `target/gui/demo-preview.png` | Center partially emerald, gentle blue core glow; all outer ridges silver-gray |
-| `target/gui/demo-outer-preview.png` | “Now try another angle”; emerald core, partial cyan edges, blue target band and gray outer rim |
-| `target/gui/demo-retry-preview.png` | Same edge state with amber target, “Already scanned — shift further or tilt finger toward the highlighted area”, Retry and PLACE FINGER |
-| `target/gui/demo-complete-preview.png` | “All set!”; entire fingerprint emerald, checkmark, Complete |
+| `target/gui/demo-preview.png` | “Lift and touch again”; expanding blue center, cool-gray outer ridges |
+| `target/gui/demo-outer-preview.png` | “Now try another angle”; blue core/credited edge bands, blue target and outward chevron |
+| `target/gui/demo-retry-preview.png` | “Move your finger slightly”; amber title, target, chevron and bar |
+| `target/gui/demo-complete-preview.png` | “All set!”; emerald fingerprint, white check badge, “Saved locally” |
 
-Direct flags: `--demo-render`, `--demo-render-outer`, `--demo-render-retry`,
-`--demo-render-complete`, each followed by a PNG path. They do not initialize GTK
-or construct/enumerate FpContext. The launcher bypasses USB/sysfs ACL inspection
-for demos. `--demo-window` simulates all 17 accepted units without USB/storage.
+Flags: `--demo-render`, `--demo-render-outer`, `--demo-render-retry`,
+`--demo-render-complete`, each followed by a PNG path. These paths initialize
+neither GTK/display nor FpContext/device enumeration. The launcher also bypasses
+USB/sysfs inspection for demos. `--demo-window` remains an optional synthetic
+simulation; it was **not run**. No physical USB, interactive window, system
+installation, fprintd/PAM modification or git commit was performed.
 Only synthetic previews may live outside `private/`; real biometric screenshots,
 frames, templates and logs must remain inside it.
 
-## Exactly two enrollment phases, no counters
+## Light desktop design
 
-Only **Test Verify**, **Re-enroll**, **Cancel / Close** buttons exist. No improve
-or add-edges action. No scan, area, step, retry-number or percentage counters are
-rendered, including in legacy fixed-target mode. Telemetry counts stay internal.
-The progress bar eases between actual percentages over350ms with GTK frame-clock
-rendering; animation never changes telemetry or completion decisions. Static
-previews show its settled value.
+Window content defaults to **520×560**: 504px canvas and 56px white footer with
+an `#E5E7EB` top hairline. One unified `#F9FAFB` surface, no outer card, dark oval,
+heatmap wash, dashed border or bloom. Centered 440px header: 22px bold title at
+y28, 14px secondary subtitle at y62 (up to two lines). Titles immediately reflect
+preparing, first touch, repeat touch, edge phase, retry reason and verify result.
 
-- **Center**, `sector_fill[0] < .99`: first readiness says **“Touch the fingerprint
-  sensor”**, then **“Lift and rest your finger”**. Detail: **“Keep pressing the
-  center of your finger until the inner ridges glow”**. Caption: **“Scanning finger
-  center”**. Five center intensity levels progressively illuminate emerald ridges
-  against a gentle sky-blue core glow; outer ridges remain clearly gray.
-- **Edges**, center full: **“Now try another angle”**. With all cardinals still zero,
-  detail is **“Shift or tilt your finger further to capture the edges”**; thereafter
-  **“Move or tilt toward the highlighted gray edge until it lights up”**. Caption:
-  **“Scanning fingerprint edges”**. The four 90° quadrants each have **three**
-  concentric bands, progressively cyan at one-third/two-thirds/full fill. The
-  currently guided unlit band alone receives a pulsing blue highlight, amber on
-  retry. No third phase, diagonal targets, slide arrows or sensor rectangle.
-- **Complete**: **“All set!”**, **“Your full fingerprint is ready. Click Test Verify
-  below to test.”**, **“Complete”**. All ridges glow emerald with a checkmark.
-  Defensive cap completion with incomplete fills instead retains dim regions and
-  explicitly warns that the enrollment limit was reached; it never invents coverage.
+The hero at **(260,248)** has eleven smooth, tangent-continuous 3px cubic ridge
+loops, subtly asymmetric arches, rounded bases and three short outer ridge breaks.
+Radii are approximately **76×104**. Unscanned ridges are `#CBD5E1`; **both** core
+and credited edges are `#0067C0`. Core clip radii26×36 expand with accepted fill
+(`.35 + .65*fill`). Four cardinal quadrants share three elliptical depth bands:
+rx26/43/60/78, ry36/59/82/106. Only the guided unfilled band receives a soft
+`#DBEAFE` wash and pulsing blue ridges; a tiny outward blue chevron sits 14px
+outside that cardinal edge. Center guidance uses a soft core wash, no arrow.
 
-The oval has radii112×148 and13 anatomical ridge contours. Core radii36×48;
-outer band boundaries62×81,87×115,112×148. Dim ridges are opaque **#7084a0**, width2.6,
-against **#080d16** with a .01 density glow. Script-checked contrast is **5.09:1**
-on the base and **5.04:1** over maximal density glow. Lit core/completion is
-**#10b981**, lit edges **#22d3ee**, guidance **#38bdf8**, retry **#fbbf24**.
-Shared clips keep highlights off already-lit bands.
+`GuiRetryReason` parses exact `reason=duplicate/low-contact/too-short/blurry`
+tokens in the trailing `[guidance=... reason=...]` tag. Respective titles are
+“Move your finger slightly”, “Press a bit firmer”, “Hold a moment longer”, and
+“Hold your finger still”. Unknown/missing reasons use “Try again” and a cleaned,
+UTF-8-safe driver explanation. Retry title/live cue use `#B45309`, target wash
+`#FEF3C7`, target ridges/chevron/bar `#D97706`. Retry explanation survives lift
+until the next accepted press. Monotonic `progress_us` drives a subtle 280ms
+acceptance ring and 350ms eased bar; independent `retry_us` drives a 280ms damped
+horizontal micro-shake. Static previews show settled feedback.
 
-Rust now requires five center units then three per cardinal, least-filled ties
-Right/Left/Top/Bottom. In the edge phase, connected near-duplicates (score>.82,
-min distance<18px AND min angle<12°) retry without progress. Real shifts/angles or
-disconnected quality-passing contacts always credit one region. Percentage is
-round(100*(5*Center+3*(Top+Right+Bottom+Left))/17), capped99 until Completed.
-Nine-slot telemetry remains Center0, Top1, Right3, Bottom5, Left7,
-diagonals=min(adjacent cardinals). Actual patches come from telemetry, never the
-libfprint callback percentage. The cap is24; ordinary completion is17 units.
-These are guided credits, not measured anatomical reconstruction or edge-TAR proof.
+Live action at y394 is a small dot plus 15px semibold guidance: keep clear,
+place, hold, lift (or lift then adjust), saved locally, match confirmed, or no
+match. The **260×5** bar at y438 has `#E5E7EB` track and blue/amber/green fill;
+it is hidden throughout verification. Complete/match ridges and check badge are
+`#16A34A`, titles `#15803D`; no-match/error ridges `#DC2626`, titles `#B91C1C`.
+Completion green means saved, not measured anatomical coverage: the defensive
+cap warning remains and telemetry is never fabricated.
 
-PLACE FINGER / HOLD STILL / LIFT FINGER and the count-free Retry badge remain
-separate. Retry explanation and amber target survive lift/placement until the
-next completed press. PREPARING says KEEP CLEAR until active-background NEEDED;
-NEEDED|PRESENT means HOLD, PRESENT means LIFT, clean NEEDED means PLACE.
+Footer: muted 12px `<finger_name> · Isolated test` on the left, then only
+**Re-enroll**, blue **Test Verify**, **Close** on the right with 8px spacing,
+6px corners and native light hover states. Close cancels an active operation.
+There are **no scan/area/step/retry-number counters or percentages anywhere**.
 
-## Live use (manual opt-in only; not run)
+## Enrollment and lifecycle contracts
+
+Two phases only: five center credits then three per cardinal (17 units, cap24).
+Cardinal telemetry uses Center0, Top1, Right3, Bottom5, Left7; diagonal values
+remain adjacent minima, never independent credits. Actual patches/fills come
+from telemetry, not callback percentages. Guided credits are not anatomical
+reconstruction or edge-TAR proof. Rust, driver and acceptance thresholds are
+untouched by this redesign.
+
+PREPARING stays clear until active-background NEEDED; NEEDED|PRESENT means HOLD,
+PRESENT means LIFT, clean NEEDED means PLACE. Test Verify runs one isolated match
+only after successful private persistence; another attempt uses Test Verify.
+Re-enroll replaces only that finger on success; failures preserve existing data.
+Cancel/window close/SIGINT/SIGTERM await cancellation and asynchronously close.
+No system unlock occurs. Independent guided edge accuracy, cancellation/LED,
+GTK footer allocation and Wayland interaction still require manual acceptance.
+
+Manual opt-in only (not run):
 
 ```sh
 ./scripts/run-enroll-gui.sh --finger right-middle
@@ -89,35 +100,25 @@ G_MESSAGES_DEBUG=libfprint ./scripts/run-enroll-gui.sh --finger right-middle \
   > private/gui-enroll/live-debug.log 2>&1
 ```
 
-All ten fingers supported. Startup validates storage before enumeration, refuses
-root, uses only isolated libfprint. Launcher checks per-device ACLs but never runs
-sudo or changes permissions. GLib debug uses stdout; redirect both streams.
-Verification logs real v2 fields rather than unavailable clarity (no nan).
-
-Test Verify runs one isolated match/no-match after successful private persistence.
-Re-enroll replaces only that finger on success; failure preserves existing data.
-Cancel/window close/SIGINT/SIGTERM await cancellation then asynchronously close.
-No system unlock occurs. Independent guided edge accuracy, cancellation/LED and
-Wayland interaction still need manual acceptance; offline results are not auth readiness.
-
 ## Storage and structure
 
-Default `private/gui-enroll/test-storage.variant`; absolute paths must remain under
-repository `$PWD/private/`. Owned directories0700/files0600/umask077. Reject root,
-traversal, empty/dot components, symlinks, hardlinks, FIFOs, permissive files.
-Descriptor-relative `openat(O_NOFOLLOW)` reads are bounded16MiB. Atomic save uses a
-0600 unique temporary, full write/fsync, renameat and directory fsync; failures
-remove temporary files. One writer per dictionary (no lock).
+All storage guards are unchanged: default `private/gui-enroll/test-storage.variant`,
+absolute paths confined to repository `$PWD/private/`; owned directories0700,
+files0600, umask077, no root/traversal/empty-dot components/symlinks/hardlinks/FIFOs/
+permissive files. Descriptor-relative `openat(O_NOFOLLOW)`, bounded16MiB reads;
+atomic0600 temporary, full write/fsync, renameat and directory fsync, cleanup on
+failure. One writer per dictionary (no lock).
 
-Upstream binary `a{sv}` storage schema: `<driver>/<device-id>/<finger hex>` → `ay`
-holding FP3. Other fingers survive updates; only final v2 payloads persist, not
-progress telemetry. Upstream examples must run from `private/` because they can
-write `test-storage.variant` and `verify.pgm` in their working directory.
+Upstream binary `a{sv}` schema: `<driver>/<device-id>/<finger hex>` → `ay` holding
+FP3. Other fingers survive updates; only final v2 payloads persist, not progress
+telemetry. Upstream examples must run from `private/` since they can write
+`test-storage.variant` and `verify.pgm`. Startup validates storage before device
+enumeration, refuses root and uses isolated libfprint. Launcher never invokes
+sudo or changes ACLs. Redirect both debug streams into `private/`.
 
-`gui_state.[ch]`: GLib telemetry/text/status/bar state, no GTK dependency;
+`gui_state.[ch]`: GLib state/text/telemetry, no GTK dependency;
 `gui_render.[ch]`: Cairo/Pango; `storage_helper.[ch]`: private persistence;
 `demo.[ch]`: synthetic FpPrint/telemetry; `main.c`: async GTK/libfprint lifecycle.
-Only synthetic fixtures use private libfprint structs to attach an image. Tests
-cover first readiness, center→edge transition text, exact 17-unit percentages,
-cardinal cues/derived diagonals, animation midpoint/end, truthful cap, malformed
-telemetry, retry tokens/status persistence, storage/FP3 and all four headless modes.
+Tests cover phase text, exact internal percentages, cardinal/diagonal telemetry,
+bar easing, truthful cap, malformed data, every retry token and legacy fallback,
+status persistence, storage security/FP3 compatibility and all four headless PNGs.

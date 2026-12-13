@@ -42,7 +42,7 @@ show_error (App *a, const char *message)
   a->state.phase = GUI_PHASE_ERROR;
   a->state.finger_prompt = GUI_FINGER_NONE;
   a->state.next_guidance = GUI_GUIDANCE_CENTER;
-  g_strlcpy (a->state.headline, "Unable to continue", sizeof a->state.headline);
+  g_strlcpy (a->state.headline, "Sensor unavailable", sizeof a->state.headline);
   g_strlcpy (a->state.detail, message, sizeof a->state.detail);
   redraw (a);
 }
@@ -197,8 +197,9 @@ verified_cb (GObject *source, GAsyncResult *result, gpointer user_data)
   a->state.retry_active = FALSE;
   a->state.finger_prompt = GUI_FINGER_NONE;
   a->state.next_guidance = matched ? GUI_GUIDANCE_COMPLETE : GUI_GUIDANCE_CENTER;
-  g_strlcpy (a->state.headline, matched ? "Matched!" : "Not recognized — try again", sizeof a->state.headline);
-  g_strlcpy (a->state.detail, "Isolated test only. Select Test Verify to try again; no system unlock occurs.", sizeof a->state.detail);
+  g_strlcpy (a->state.headline, matched ? "Fingerprint recognized" : "Not recognized", sizeof a->state.headline);
+  g_strlcpy (a->state.detail, matched ? "Single-press match succeeded." :
+             "Try pressing again, or test another finger.", sizeof a->state.detail);
   redraw (a);
 }
 
@@ -210,10 +211,8 @@ start_action (App *a, gboolean verify)
   if (a->demo) {
     a->ticks = 0;
     if (verify) {
-      a->state.phase = GUI_PHASE_VERIFYING;
-      a->state.finger_prompt = GUI_FINGER_PLACE;
-      a->state.next_guidance = GUI_GUIDANCE_CENTER;
-      g_strlcpy (a->state.headline, "Place your finger (demo)", sizeof a->state.headline);
+      gui_state_begin_prepare (&a->state, TRUE);
+      gui_state_apply_finger_status (&a->state, FP_FINGER_STATUS_NEEDED);
     } else {
       a->demo_stage = 0;
       gui_state_init (&a->state, a->finger_name, 0);
@@ -296,8 +295,9 @@ animate_cb (GtkWidget *widget, GdkFrameClock *clock, gpointer user_data)
 {
   const GuiState *s = user_data;
   (void) clock;
-  if (s->phase == GUI_PHASE_ENROLLING ||
-      (s->progress_us && g_get_monotonic_time () - s->progress_us < 350000))
+  if (s->phase == GUI_PHASE_ENROLLING || s->phase == GUI_PHASE_VERIFYING ||
+      (s->progress_us && g_get_monotonic_time () - s->progress_us < 350000) ||
+      (s->retry_us && g_get_monotonic_time () - s->retry_us < 280000))
     gtk_widget_queue_draw (widget);
   return G_SOURCE_CONTINUE;
 }
@@ -330,8 +330,8 @@ tick_cb (gpointer user_data)
       a->state.last_verify_matched = TRUE;
       a->state.next_guidance = GUI_GUIDANCE_COMPLETE;
       a->state.finger_prompt = GUI_FINGER_NONE;
-      g_strlcpy (a->state.headline, "Fingerprint recognized (demo)", sizeof a->state.headline);
-      g_strlcpy (a->state.detail, "Simulated match only - no sensor access or saved biometric data.", sizeof a->state.detail);
+      g_strlcpy (a->state.headline, "Fingerprint recognized", sizeof a->state.headline);
+      g_strlcpy (a->state.detail, "Single-press match succeeded.", sizeof a->state.detail);
     } else if (a->state.phase != GUI_PHASE_VERIFYING) {
       guint cycle = a->ticks % 24;
       if (cycle == 2 || cycle == 0)
@@ -357,34 +357,46 @@ activate_cb (GtkApplication *application, gpointer user_data)
   gtk_widget_add_css_class (GTK_WIDGET (a->window), "elanpress-window");
   g_autoptr(GtkCssProvider) css = gtk_css_provider_new ();
   gtk_css_provider_load_from_string (css,
-    "window.elanpress-window { background: #0b1120; color: #e2e8f0; }"
-    "window.elanpress-window button { background: #1e293b; color: #e2e8f0;"
-    " border: 1px solid #334155; border-radius: 8px; padding: 7px 14px; }"
-    "window.elanpress-window button.suggested-action { background: #0f766e;"
-    " border-color: #14b8a6; color: #f0fdfa; }"
+    "window.elanpress-window, window.elanpress-window headerbar { background: #F9FAFB; color: #111827; }"
+    "window.elanpress-window .enroll-footer { background: #FFFFFF; border-top: 1px solid #E5E7EB;"
+    " padding: 12px 20px; min-height: 31px; }"
+    "window.elanpress-window .footer-label { color: #6B7280; font-size: 12px; }"
+    "window.elanpress-window button { background: #FFFFFF; background-image: none; color: #1F2937;"
+    " border: 1px solid #D1D5DB; border-radius: 6px; padding: 6px 14px; min-height: 16px;"
+    " box-shadow: none; text-shadow: none; font-size: 13px; }"
+    "window.elanpress-window button:hover { background: #F3F4F6; }"
+    "window.elanpress-window button.suggested-action { background: #0067C0;"
+    " border-color: #0067C0; color: #FFFFFF; }"
+    "window.elanpress-window button.suggested-action:hover { background: #005A9E; border-color: #005A9E; }"
     "window.elanpress-window button:disabled { opacity: 0.45; }");
+  g_object_set (gtk_settings_get_default (), "gtk-application-prefer-dark-theme", FALSE, NULL);
   gtk_style_context_add_provider_for_display (gtk_widget_get_display (GTK_WIDGET (a->window)),
                                              GTK_STYLE_PROVIDER (css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
   gtk_window_set_title (a->window, a->demo ? "ELAN Fingerprint - Simulation" : "ELAN Fingerprint - Isolated Test");
-  gtk_window_set_default_size (a->window, 640, 540);
+  gtk_window_set_default_size (a->window, 520, 560);
   GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
   a->canvas = gtk_drawing_area_new ();
+  gtk_drawing_area_set_content_width (GTK_DRAWING_AREA (a->canvas), 520);
+  gtk_drawing_area_set_content_height (GTK_DRAWING_AREA (a->canvas), 504);
   gtk_widget_set_hexpand (a->canvas, TRUE);
   gtk_widget_set_vexpand (a->canvas, TRUE);
   gtk_drawing_area_set_draw_func (GTK_DRAWING_AREA (a->canvas), draw_cb, a, NULL);
   gtk_widget_add_tick_callback (a->canvas, animate_cb, &a->state, NULL);
   gtk_box_append (GTK_BOX (box), a->canvas);
-  GtkWidget *bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
-  gtk_widget_set_margin_start (bar, 28);
-  gtk_widget_set_margin_end (bar, 28);
-  gtk_widget_set_margin_top (bar, 6);
-  gtk_widget_set_margin_bottom (bar, 12);
+  GtkWidget *bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+  gtk_widget_add_css_class (bar, "enroll-footer");
+  g_autofree char *footer_text = g_strdup_printf ("%s · Isolated test", a->finger_name);
+  GtkWidget *label = gtk_label_new (footer_text);
+  gtk_widget_add_css_class (label, "footer-label");
+  gtk_widget_set_hexpand (label, TRUE);
+  gtk_widget_set_halign (label, GTK_ALIGN_START);
+  gtk_box_append (GTK_BOX (bar), label);
   a->verify_button = gtk_button_new_with_label ("Test Verify");
   a->enroll_button = gtk_button_new_with_label ("Re-enroll");
-  GtkWidget *cancel = gtk_button_new_with_label ("Cancel / Close");
+  GtkWidget *cancel = gtk_button_new_with_label ("Close");
   gtk_widget_add_css_class (a->verify_button, "suggested-action");
-  gtk_box_append (GTK_BOX (bar), a->verify_button);
   gtk_box_append (GTK_BOX (bar), a->enroll_button);
+  gtk_box_append (GTK_BOX (bar), a->verify_button);
   gtk_box_append (GTK_BOX (bar), cancel);
   gtk_box_append (GTK_BOX (box), bar);
   gtk_window_set_child (a->window, box);
@@ -485,7 +497,8 @@ main (int argc, char **argv)
       gui_state_apply_retry_message (&a.state, message);
       gui_state_apply_finger_status (&a.state, FP_FINGER_STATUS_NEEDED);
     }
-    cairo_status_t status = gui_render_to_png (demo_png ? demo_png : demo_outer_png ? demo_outer_png : demo_retry_png ? demo_retry_png : demo_complete_png, 640, 520, &a.state);
+    a.state.retry_us = 0; /* Static previews show settled feedback, not a shaken pose. */
+    cairo_status_t status = gui_render_to_png (demo_png ? demo_png : demo_outer_png ? demo_outer_png : demo_retry_png ? demo_retry_png : demo_complete_png, 520, 504, &a.state);
     if (status != CAIRO_STATUS_SUCCESS)
       g_printerr ("PNG render failed: %s\n", cairo_status_to_string (status));
     return status == CAIRO_STATUS_SUCCESS ? 0 : 1;

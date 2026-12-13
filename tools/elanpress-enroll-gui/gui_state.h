@@ -15,6 +15,10 @@ typedef enum {
   GUI_GUIDANCE_DOWN_RIGHT, GUI_GUIDANCE_DOWN, GUI_GUIDANCE_DOWN_LEFT,
   GUI_GUIDANCE_LEFT, GUI_GUIDANCE_UP_LEFT, GUI_GUIDANCE_COMPLETE
 } GuiGuidance;
+typedef enum {
+  GUI_RETRY_NONE, GUI_RETRY_DUPLICATE, GUI_RETRY_LOW_CONTACT,
+  GUI_RETRY_TOO_SHORT, GUI_RETRY_BLURRY, GUI_RETRY_OTHER
+} GuiRetryReason;
 typedef struct {
   GuiPhase phase;
   GuiFingerPrompt finger_prompt;
@@ -30,6 +34,8 @@ typedef struct {
   gboolean last_verify_matched;
   uint32_t retry_count;
   gboolean retry_active;
+  GuiRetryReason retry_reason;
+  gint64 retry_us; /* Rejected press micro-shake, independent of accepted progress. */
   gboolean retry_border, preparing_verify;
   gint64 feedback_us; /* Completed press pulse; no GTK dependency. */
   double progress_from;

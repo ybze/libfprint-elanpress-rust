@@ -47,23 +47,56 @@ env -u DISPLAY -u WAYLAND_DISPLAY target/gui/elanpress-enroll-gui --demo-render-
 python3 - <<'PY'
 from pathlib import Path
 import struct
-# Alpha-composited ridge contrast, including the brightest possible density glow.
-def luminance(rgb):
-    c = [v / 255 for v in rgb]
-    c = [v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in c]
-    return sum(a * b for a, b in zip(c, (.2126, .7152, .0722)))
-# heatmap is alpha <=195/255, multiplied by .01; opaque #7084a0 ridges.
-for bg in ((8, 13, 22), tuple(a * (1 - .01 * 195 / 255) + b * .01 * 195 / 255
-                             for a, b in zip((8, 13, 22), (105, 240, 251)))):
-    ridge = (112, 132, 160)
-    contrast = (luminance(ridge) + .05) / (luminance(bg) + .05)
-    assert contrast >= 5., contrast
-    print(f'PASS: unscanned ridge contrast {contrast:.2f}:1')
-for p in (Path('target/gui/demo-preview.png'), Path('target/gui/demo-outer-preview.png'), Path('target/gui/demo-retry-preview.png'), Path('target/gui/demo-complete-preview.png')):
+import zlib
+
+# Decode Cairo's RGB/RGBA PNG rows without adding an imaging dependency.
+def pixels(b):
+    w, h, depth, mode = struct.unpack('>IIBB', b[16:26])
+    assert depth == 8 and mode in (2, 6)
+    channels = 3 if mode == 2 else 4
+    compressed = bytearray()
+    offset = 8
+    while offset < len(b):
+        n = struct.unpack('>I', b[offset:offset + 4])[0]
+        if b[offset + 4:offset + 8] == b'IDAT':
+            compressed.extend(b[offset + 8:offset + 8 + n])
+        offset += n + 12
+    data = zlib.decompress(compressed)
+    stride = w * channels
+    previous = bytearray(stride)
+    result = []
+    for y in range(h):
+        start = y * (stride + 1)
+        kind = data[start]
+        row = bytearray(data[start + 1:start + 1 + stride])
+        assert kind in range(5)
+        for x in range(stride):
+            a, c = (row[x - channels], previous[x - channels]) if x >= channels else (0, 0)
+            up = previous[x]
+            p = a + up - c
+            pa, pb, pc = abs(p - a), abs(p - up), abs(p - c)
+            predictor = a if pa <= pb and pa <= pc else up if pb <= pc else c
+            row[x] = (row[x] + (0, a, up, (a + up) // 2, predictor)[kind]) & 255
+        result.extend(tuple(row[x:x + 3]) for x in range(0, stride, channels))
+        previous = row
+    return result
+
+for suffix, required in (
+    ('', ('0067C0', 'CBD5E1', '111827')),
+    ('-outer', ('0067C0', 'CBD5E1', '111827')),
+    ('-retry', ('0067C0', 'D97706', 'B45309')),
+    ('-complete', ('16A34A', '15803D')),
+):
+    p = Path(f'target/gui/demo{suffix}-preview.png')
     b = p.read_bytes()
     assert len(b) > 1024 and b[:8] == b'\x89PNG\r\n\x1a\n'
-    assert struct.unpack('>II', b[16:24]) == (640, 520)
-    print(f'PASS: headless synthetic PNG {p} ({len(b)} bytes, 640x520)')
+    assert struct.unpack('>II', b[16:24]) == (520, 504)
+    rgb = pixels(b)
+    assert rgb[0] == rgb[519] == rgb[-1] == (249, 250, 251)
+    palette = set(rgb)
+    for value in required:
+        assert tuple(bytes.fromhex(value)) in palette, (p, value)
+    print(f'PASS: light-mode palette and headless synthetic PNG {p} ({len(b)} bytes, 520x504)')
 PY
 ldd target/gui/elanpress-enroll-gui > target/gui/ldd.txt
 resolved=$(awk '/libfprint-2.so/ {print $3}' target/gui/ldd.txt)

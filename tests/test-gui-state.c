@@ -30,7 +30,7 @@ check_progress (void)
   gui_state_init (&s, NULL, 0);
   g_assert_cmpuint (s.target_stages, ==, 0);
   g_assert_cmpint (s.phase, ==, GUI_PHASE_PREPARING);
-  g_assert_cmpstr (s.detail, ==, "Keep your finger off the sensor for a moment");
+  g_assert_cmpstr (s.detail, ==, "Keep your finger off the sensor for a moment.");
   g_assert_cmpstr (s.finger_name, ==, "right-middle");
   g_autoptr(FpPrint) print = gui_demo_progress (8);
   gui_state_apply_progress_print (&s, 7, print);
@@ -46,7 +46,7 @@ check_progress (void)
   g_assert_cmpfloat (s.last_angle_deg, ==, 0);
   g_assert_cmpint (s.finger_prompt, ==, GUI_FINGER_LIFT);
   g_assert_cmpstr (s.headline, ==, "Now try another angle");
-  g_assert_cmpstr (s.detail, ==, "Move or tilt toward the highlighted gray edge until it lights up");
+  g_assert_cmpstr (s.detail, ==, "Shift or tilt your finger toward the highlighted edge.");
   g_assert_cmpint (s.feedback_us, >, 0);
   gsize len;
   const guchar *pixels = fp_image_get_data (fp_print_get_image (print), &len);
@@ -83,7 +83,7 @@ check_progress (void)
   g_assert_cmpint (s.phase, ==, GUI_PHASE_ENROLL_COMPLETE);
   g_assert_cmpint (s.next_guidance, ==, GUI_GUIDANCE_COMPLETE);
   g_assert_cmpstr (s.headline, ==, "All set!");
-  g_assert_cmpstr (s.detail, ==, "Your full fingerprint is ready. Click Test Verify below to test.");
+  g_assert_cmpstr (s.detail, ==, "Your fingerprint is ready. Click Test Verify below to try it.");
 }
 
 static void
@@ -96,7 +96,7 @@ check_coverage (void)
   g_assert_cmpuint (gui_state_coverage_percent (&s), ==, 0);
   gui_state_apply_finger_status (&s, FP_FINGER_STATUS_NEEDED);
   g_assert_cmpstr (s.headline, ==, "Touch the fingerprint sensor");
-  g_assert_cmpstr (s.detail, ==, "Keep pressing the center of your finger until the inner ridges glow");
+  g_assert_cmpstr (s.detail, ==, "Rest the center of your finger naturally, then lift.");
   g_autoptr(FpPrint) first = gui_demo_progress (1);
   gui_state_apply_progress_print (&s, 6, first);
   g_assert_cmpfloat (gui_state_progress_fraction (&s), <, .06);
@@ -115,11 +115,11 @@ check_coverage (void)
     g_assert_cmpuint (s.next_guidance, ==, cues[stage - 1]);
     g_assert_cmpuint (gui_state_coverage_step (&s), ==, stage < 5 ? 1 : 2);
     if (stage < 5) {
-      g_assert_cmpstr (s.headline, ==, "Lift and rest your finger");
-      g_assert_cmpstr (s.detail, ==, "Keep pressing the center of your finger until the inner ridges glow");
+      g_assert_cmpstr (s.headline, ==, "Lift and touch again");
+      g_assert_cmpstr (s.detail, ==, "Rest the center of your finger naturally, then lift.");
     } else if (stage == 5) {
       g_assert_cmpstr (s.headline, ==, "Now try another angle");
-      g_assert_cmpstr (s.detail, ==, "Shift or tilt your finger further to capture the edges");
+      g_assert_cmpstr (s.detail, ==, "Shift or tilt your finger toward the highlighted edge.");
     }
     previous = pct;
   }
@@ -138,7 +138,7 @@ check_coverage (void)
   gui_state_enroll_complete (&s);
   g_assert_cmpuint (gui_state_coverage_percent (&s), ==, 100);
   g_assert_cmpuint (gui_state_lit_zones (&s), ==, 4); /* cap never invents lit areas */
-  g_assert_nonnull (strstr (s.detail, "Some areas remain dim"));
+  g_assert_nonnull (strstr (s.detail, "Enrollment limit reached"));
 }
 
 
@@ -148,20 +148,54 @@ check_retry (void)
   static const char *const tokens[] = {"center", "up", "up-right", "right", "down-right", "down", "down-left", "left", "up-left"};
   GuiState s;
   gui_state_init (&s, "left-thumb", 15);
+  gui_state_apply_finger_status (&s, FP_FINGER_STATUS_NEEDED);
+  g_assert_cmpint (s.retry_reason, ==, GUI_RETRY_NONE);
+  g_assert_cmpint (s.retry_us, ==, 0);
   for (guint i = 0; i < G_N_ELEMENTS (tokens); i++) {
     g_autofree char *message = g_strdup_printf ("Move a little [guidance=%s reason=duplicate]  ", tokens[i]);
     gui_state_apply_retry_message (&s, message);
     g_assert_cmpint (s.next_guidance, ==, (GuiGuidance) i);
-    g_assert_cmpstr (s.detail, ==, "Move a little");
+    g_assert_cmpstr (s.headline, ==, "Move your finger slightly");
+    g_assert_cmpstr (s.detail, ==, "That area is already captured — shift further toward the highlighted edge.");
+    g_assert_cmpint (s.retry_reason, ==, GUI_RETRY_DUPLICATE);
+    g_assert_cmpint (s.retry_us, >, 0);
+    g_assert_cmpint (s.progress_us, ==, 0); /* A retry never emits an accepted pulse. */
     g_assert_true (s.retry_active);
     g_assert_cmpint (s.finger_prompt, ==, GUI_FINGER_PLACE);
     g_assert_cmpuint (s.retry_count, ==, i + 1);
   }
+  static const struct {
+    const char *token, *headline, *detail;
+    GuiRetryReason reason;
+  } cases[] = {
+    {"duplicate", "Move your finger slightly", "That area is already captured — shift further toward the highlighted edge.", GUI_RETRY_DUPLICATE},
+    {"low-contact", "Press a bit firmer", "Cover more of the sensor surface with your fingertip.", GUI_RETRY_LOW_CONTACT},
+    {"too-short", "Hold a moment longer", "Rest your finger steady for about half a second.", GUI_RETRY_TOO_SHORT},
+    {"blurry", "Hold your finger still", "Keep your finger steady until prompted to lift.", GUI_RETRY_BLURRY},
+    {"unknown", "Try again", "Fallback explanation", GUI_RETRY_OTHER},
+    {"duplicate-extra", "Try again", "Fallback explanation", GUI_RETRY_OTHER}
+  };
+  for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
+    g_autofree char *message = g_strdup_printf ("Fallback explanation [guidance=right reason=%s]", cases[i].token);
+    gui_state_apply_retry_message (&s, message);
+    g_assert_cmpint (s.retry_reason, ==, cases[i].reason);
+    g_assert_cmpstr (s.headline, ==, cases[i].headline);
+    g_assert_cmpstr (s.detail, ==, cases[i].detail);
+    gui_state_apply_finger_status (&s, FP_FINGER_STATUS_NEEDED);
+    g_assert_cmpstr (s.headline, ==, cases[i].headline); /* Survives lift. */
+  }
+  gui_state_apply_retry_message (&s, "Legacy message [guidance=up]");
+  g_assert_cmpint (s.next_guidance, ==, GUI_GUIDANCE_UP);
+  g_assert_cmpint (s.retry_reason, ==, GUI_RETRY_OTHER);
+  g_assert_cmpstr (s.headline, ==, "Try again");
+  g_assert_cmpstr (s.detail, ==, "Legacy message");
   const char *bad[] = {NULL, "", "Press steadily", "Try [guidance=unknown]", "Try [guidance=up", "Try [guidance=up] extra", "[guidance=]", "\xff"};
   for (guint i = 0; i < G_N_ELEMENTS (bad); i++) {
     s.next_guidance = GUI_GUIDANCE_LEFT;
     gui_state_apply_retry_message (&s, bad[i]);
     g_assert_cmpint (s.next_guidance, ==, GUI_GUIDANCE_LEFT);
+    g_assert_cmpint (s.retry_reason, ==, GUI_RETRY_OTHER);
+    g_assert_cmpstr (s.headline, ==, "Try again");
     g_assert_true (g_utf8_validate (s.detail, -1, NULL));
     g_assert_cmpuint (strlen (s.detail), >, 0);
   }
@@ -190,13 +224,14 @@ check_finger (void)
   gui_state_apply_finger_status (&s, FP_FINGER_STATUS_NEEDED);
   g_assert_cmpint (s.finger_prompt, ==, GUI_FINGER_PLACE);
   g_assert_cmpint (s.phase, ==, GUI_PHASE_ENROLLING);
-  g_assert_cmpstr (s.headline, ==, "Lift and rest your finger");
-  g_assert_cmpstr (s.detail, ==, "Press the center of your finger naturally");
+  g_assert_cmpstr (s.headline, ==, "Touch the fingerprint sensor");
+  g_assert_cmpstr (s.detail, ==, "Rest the center of your finger naturally, then lift.");
   gui_state_apply_finger_status (&s, FP_FINGER_STATUS_NEEDED | FP_FINGER_STATUS_PRESENT);
   g_assert_cmpint (s.finger_prompt, ==, GUI_FINGER_HOLD);
   gui_state_apply_finger_status (&s, FP_FINGER_STATUS_PRESENT);
   g_assert_cmpint (s.finger_prompt, ==, GUI_FINGER_LIFT);
   gui_state_apply_retry_message (&s, "Too far [guidance=center reason=no-overlap]");
+  g_assert_cmpint (s.finger_prompt, ==, GUI_FINGER_LIFT); /* Rejected while still down. */
   gint64 feedback = s.feedback_us;
   g_assert_true (s.retry_border);
   gui_state_apply_finger_status (&s, FP_FINGER_STATUS_NEEDED);
@@ -210,13 +245,17 @@ check_finger (void)
   gui_state_apply_progress_print (&s, 2, NULL);
   g_assert_false (s.retry_active);
   g_assert_cmpuint (s.retry_count, ==, 1);
-  g_assert_cmpstr (s.headline, ==, "Lift and rest your finger");
+  g_assert_cmpint (s.retry_reason, ==, GUI_RETRY_NONE);
+  g_assert_cmpstr (s.headline, ==, "Lift and touch again");
   gui_state_apply_finger_status (&s, FP_FINGER_STATUS_NONE);
   g_assert_cmpint (s.finger_prompt, ==, GUI_FINGER_NONE);
   gui_state_begin_prepare (&s, TRUE);
+  g_assert_cmpstr (s.headline, ==, "Touch the sensor to test");
+  g_assert_cmpstr (s.detail, ==, "Rest your enrolled finger on the sensor.");
   gui_state_apply_finger_status (&s, FP_FINGER_STATUS_NEEDED);
   g_assert_cmpint (s.finger_prompt, ==, GUI_FINGER_PLACE);
   g_assert_cmpint (s.phase, ==, GUI_PHASE_VERIFYING);
+  g_assert_cmpstr (s.headline, ==, "Touch the sensor to test");
   s.phase = GUI_PHASE_ENROLL_COMPLETE;
   gui_state_apply_finger_status (&s, FP_FINGER_STATUS_PRESENT);
   g_assert_cmpint (s.finger_prompt, ==, GUI_FINGER_NONE);
@@ -372,8 +411,8 @@ check_png (void)
     g_assert_no_error (error);
     g_assert_cmpuint (len, >, 1024);
     g_assert_cmpmem (bytes, 8, "\x89PNG\r\n\x1a\n", 8);
-    g_assert_cmpuint (GUINT32_FROM_BE (*(guint32 *) (bytes + 16)), ==, 640);
-    g_assert_cmpuint (GUINT32_FROM_BE (*(guint32 *) (bytes + 20)), ==, 520);
+    g_assert_cmpuint (GUINT32_FROM_BE (*(guint32 *) (bytes + 16)), ==, 520);
+    g_assert_cmpuint (GUINT32_FROM_BE (*(guint32 *) (bytes + 20)), ==, 504);
     g_assert_cmpint (unlink (png), ==, 0);
   }
 }

@@ -45,4 +45,5 @@ gui_demo_state (GuiState *s, const char *finger_name, guint stage)
   if (s->next_guidance == GUI_GUIDANCE_COMPLETE)
     gui_state_enroll_complete (s);
   s->progress_us = 0; /* Static previews show the settled bar. */
+  s->retry_us = 0; /* Static previews never capture the retry micro-shake. */
 }
