@@ -225,7 +225,7 @@ fn guarded(f: impl FnOnce() -> ElanpressStatus) -> ElanpressStatus {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(ElanpressStatus::InvalidArg)
 }
 /// Only supported dimensions are 150x52. Target 0 selects coverage-driven mode:
-/// min 12, max 20 accepted patches; complete at five full regions or at 20.
+/// Five center + three units per cardinal edge; safety ceiling 24 accepted patches.
 /// Targets 1..=28 retain fixed-count completion. Returns NULL on error.
 #[unsafe(no_mangle)]
 pub extern "C" fn elanpress_enroll_new(

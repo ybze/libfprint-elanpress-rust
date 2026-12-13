@@ -14,8 +14,8 @@ pub const CELL_PX: f32 = 4.;
 /// Shared with C/GUI via the generated header. A lit zone is fully scanned.
 pub const CENTER_LIT_FILL: f32 = 0.99;
 pub const OUTER_LIT_FILL: f32 = 0.99;
-pub const COVERAGE_MIN_PATCHES: usize = 12;
-pub const COVERAGE_MAX_PATCHES: usize = 20;
+pub const COVERAGE_MIN_PATCHES: usize = 17;
+pub const COVERAGE_MAX_PATCHES: usize = 24;
 
 /// ABI slots for the five Windows Hello regions (diagonals are derived only).
 const REGIONS: [usize; 5] = [0, 1, 3, 5, 7];
@@ -24,7 +24,7 @@ pub fn lit_zones(fill: &[f32; 9], _accepted: usize) -> usize {
     REGIONS.iter().filter(|&&i| fill[i] >= 0.99).count()
 }
 
-/// Four core units and two units per real edge; diagonal slots carry no weight.
+/// Five core units and three units per real edge; diagonal slots carry no weight.
 pub fn coverage_percent(fill: &[f32; 9], _accepted: usize, completed: bool) -> u32 {
     if completed {
         return 100;
@@ -37,10 +37,10 @@ pub fn coverage_percent(fill: &[f32; 9], _accepted: usize, completed: bool) -> u
             } else {
                 0.
             };
-            f as f64 * if i == 0 { 4. } else { 2. }
+            f as f64 * if i == 0 { 5. } else { 3. }
         })
         .sum();
-    (100. * units / 12.).round().clamp(0., 99.) as u32
+    (100. * units / 17.).round().clamp(0., 99.) as u32
 }
 
 /// Centered pixel coordinates, x right, y down, angle clockwise in degrees.
@@ -116,7 +116,7 @@ pub struct EnrollmentConfig {
     pub connect_score_min: f32,
     /// Retained for source compatibility; only the gentle exact-repeat gate applies.
     pub min_novel_ratio: f32,
-    /// Legacy configuration field; guidance reinforces the first four taps.
+    /// Legacy configuration field; fixed-target guidance reinforces the first four taps.
     pub reinforcement_patches: usize,
 }
 impl Default for EnrollmentConfig {
@@ -125,7 +125,7 @@ impl Default for EnrollmentConfig {
             coverage_driven: false,
             min_patches: COVERAGE_MIN_PATCHES,
             target_patches: 12,
-            max_patches: 20,
+            max_patches: 24,
             min_contact_pixels: 1800,
             min_contact_fraction: 0.23,
             min_coherence: 0.50,
@@ -137,7 +137,7 @@ impl Default for EnrollmentConfig {
     }
 }
 impl EnrollmentConfig {
-    /// Four core taps, four mid-edges, four wider edges; safety ceiling 20.
+    /// Five center presses, then three progressive scans per edge; safety ceiling 24.
     pub fn coverage_driven() -> Self {
         Self {
             coverage_driven: true,
@@ -222,8 +222,14 @@ impl EnrollmentSession {
         })
     }
     pub fn snapshot(&self) -> CoverageSnapshot {
-        let mut sector_fill =
-            std::array::from_fn(|i| self.zone_units[i] as f32 / if i == 0 { 4. } else { 2. });
+        let (center_goal, edge_goal) = if self.config.coverage_driven {
+            (5., 3.)
+        } else {
+            (4., 2.)
+        };
+        let mut sector_fill = std::array::from_fn(|i| {
+            self.zone_units[i] as f32 / if i == 0 { center_goal } else { edge_goal }
+        });
         for (diagonal, a, b) in [(2, 1, 3), (4, 3, 5), (6, 5, 7), (8, 7, 1)] {
             sector_fill[diagonal] = sector_fill[a].min(sector_fill[b]);
         }
@@ -314,28 +320,47 @@ impl EnrollmentSession {
                 .iter()
                 .map(|p| (pose.x - p.x).hypot(pose.y - p.y))
                 .fold(f32::INFINITY, f32::min);
-            if self.patches.len() >= 2
-                && connected
-                && score > 0.86
-                && novel < 0.04
-                && min_angle < 8.
-                && min_distance < 8.
-            {
+            let duplicate = if self.config.coverage_driven && self.zone_units[0] == 5 {
+                connected && score > 0.82 && min_distance < 18. && min_angle < 12.
+            } else if self.config.coverage_driven {
+                self.patches.len() >= 2
+                    && connected
+                    && score > 0.90
+                    && novel < 0.03
+                    && min_angle < 6.
+                    && min_distance < 6.
+            } else {
+                self.patches.len() >= 2
+                    && connected
+                    && score > 0.86
+                    && novel < 0.04
+                    && min_angle < 8.
+                    && min_distance < 8.
+            };
+            if duplicate {
                 EnrollOutcome::RetryMoveFinger
             } else {
                 // Exactly one real region per accepted press. Novelty is a retry
                 // guard, never a second, invisible progress gate.
-                let zone = if self.zone_units[0] < 4 {
+                let (center_goal, edge_goal) = if self.config.coverage_driven {
+                    (5, 3)
+                } else {
+                    (4, 2)
+                };
+                let zone = if self.zone_units[0] < center_goal {
                     0
                 } else if connected {
                     landed_cardinal(pose)
-                        .filter(|&z| self.zone_units[z] < 2)
+                        .filter(|&z| self.zone_units[z] < edge_goal)
                         .unwrap_or(target_zone)
                 } else {
                     target_zone
                 };
-                self.zone_units[zone] =
-                    (self.zone_units[zone] + 1).min(if zone == 0 { 4 } else { 2 });
+                self.zone_units[zone] = (self.zone_units[zone] + 1).min(if zone == 0 {
+                    center_goal
+                } else {
+                    edge_goal
+                });
                 let patch = TemplatePatch::from_frame(image, pose).expect("validated patch");
                 self.patches.push(patch);
                 self.prepared.push(frame);
@@ -454,7 +479,7 @@ fn guidance(fill: [f32; 9]) -> GuidanceDirection {
     ][z]
 }
 
-/// Center, all mid-edges, then all wider edges; stable Right/Left/Top/Bottom ties.
+/// Center, then three edge depths; stable Right/Left/Top/Bottom ties.
 fn coverage_guidance(fill: [f32; 9]) -> GuidanceDirection {
     if fill[0] < CENTER_LIT_FILL {
         return GuidanceDirection::Center;
@@ -705,12 +730,15 @@ pub(crate) mod tests {
         );
         assert_eq!(s.snapshot().sector_fill, before.sector_fill);
         // A novel angle at the center MUST advance the guided edge, not stall.
-        s.zone_units[0] = 4;
-        s.zone_units[3] = 2;
+        s.zone_units[0] = 5;
+        s.zone_units[3] = 3;
+        let duplicate = s.feed_press(&anchor);
+        assert_eq!(duplicate.outcome, EnrollOutcome::RetryMoveFinger);
+        assert_eq!(duplicate.coverage.sector_fill[7], 0.);
         let step = s.feed_press(&image(14., 0., 0., false));
         assert!(step.match_score > VERIFY_THRESHOLD);
         assert_eq!(step.outcome, EnrollOutcome::Accepted);
-        assert_eq!(step.coverage.sector_fill[7], 0.5);
+        assert_eq!(step.coverage.sector_fill[7], 1. / 3.);
         assert_eq!(step.coverage.sector_fill[3], 1.);
         assert_eq!(step.coverage.sector_fill[1], 0.);
         assert_eq!(step.coverage.sector_fill[5], 0.);
@@ -718,32 +746,34 @@ pub(crate) mod tests {
         // Connected geometry takes precedence over guidance when it is unfilled.
         let mut s = EnrollmentSession::new(EnrollmentConfig::coverage_driven()).unwrap();
         s.feed_press(&anchor);
-        s.zone_units[0] = 4;
+        s.zone_units[0] = 5;
         let step = s.feed_press(&image(0., 30., 0., false));
         assert!(step.match_score > VERIFY_THRESHOLD);
         assert_eq!(landed_cardinal(step.pose), Some(7));
-        assert_eq!(step.coverage.sector_fill[7], 0.5);
+        assert_eq!(step.coverage.sector_fill[7], 1. / 3.);
         assert_eq!(step.coverage.sector_fill[3], 0.);
         // Repeating a geometrically full edge with a fresh shift credits guidance.
-        s.zone_units[7] = 2;
+        s.zone_units[7] = 3;
         s.support.fill(true); // Reproduce accepted novel<.05 connected stalls.
-        let step = s.feed_press(&image(0., 45., 0., false));
+        let step = s.feed_press(&image(0., 52., 0., false));
         assert_eq!(step.outcome, EnrollOutcome::Accepted);
         assert_eq!(step.novel_ratio, 0.);
         assert!(step.match_score > VERIFY_THRESHOLD);
-        assert_eq!(step.coverage.sector_fill[3], 0.5);
+        assert_eq!(step.coverage.sector_fill[3], 1. / 3.);
         assert_eq!(step.coverage.sector_fill[7], 1.);
     }
 
     #[test]
-    fn five_region_public_feeds_progress_every_accept_and_two_edge_passes() {
+    fn two_phase_public_feeds_progress_every_accept_and_three_edge_passes() {
         let reference = image(0., 0., 0., false);
         let mut session = EnrollmentSession::new(EnrollmentConfig::coverage_driven()).unwrap();
         let mut rng = 0x1357_9bdfu32;
         let mut previous = [0.; 9];
-        let percentages = [8, 17, 25, 33, 42, 50, 58, 67, 75, 83, 92, 100];
-        let cues = [0, 0, 0, 3, 7, 1, 5, 3, 7, 1, 5, 9];
-        for press in 1..=12 {
+        let percentages = [
+            6, 12, 18, 24, 29, 35, 41, 47, 53, 59, 65, 71, 76, 82, 88, 94, 100,
+        ];
+        let cues = [0, 0, 0, 0, 3, 7, 1, 5, 3, 7, 1, 5, 3, 7, 1, 5, 9];
+        for press in 1..=17 {
             let mut contact = reference.clone();
             // Independent synthetic textures exercise disconnected guided placement.
             for p in &mut contact.pixels {
@@ -764,26 +794,31 @@ pub(crate) mod tests {
             assert_eq!(fill[6], fill[5].min(fill[7]));
             assert_eq!(fill[8], fill[7].min(fill[1]));
             previous = fill;
-            assert_eq!(step.outcome == EnrollOutcome::Completed, press == 12);
+            assert_eq!(step.outcome == EnrollOutcome::Completed, press == 17);
             assert_eq!(step.coverage.next_guidance as usize, cues[press - 1]);
             assert_eq!(
-                coverage_percent(&fill, press, press == 12),
+                coverage_percent(&fill, press, press == 17),
                 percentages[press - 1]
             );
-            if press <= 4 {
-                assert_eq!(fill[0], press as f32 / 4.);
-            } else if press == 8 {
-                assert!(fill[1..].iter().all(|&f| f == 0.5));
+            if press <= 5 {
+                assert_eq!(fill[0], press as f32 / 5.);
+                if press < 5 {
+                    assert_eq!(step.coverage.next_guidance, GuidanceDirection::Center);
+                }
+                assert!(fill[1..].iter().all(|&f| f == 0.));
+            } else if press == 9 || press == 13 {
+                let depth = if press == 9 { 1. / 3. } else { 2. / 3. };
+                assert!(fill[1..].iter().all(|&f| f == depth));
             }
-            if press == 12 {
+            if press == 17 {
                 assert_eq!(fill, [1.; 9]);
                 assert_eq!(lit_zones(&fill, press), 5);
                 let blob = session.template().unwrap().to_bytes();
                 assert_eq!(
                     FingerTemplate::from_bytes(&blob).unwrap().patches().len(),
-                    12
+                    17
                 );
-                assert_eq!(session.feed_press(&contact).coverage.accepted_patches, 12);
+                assert_eq!(session.feed_press(&contact).coverage.accepted_patches, 17);
             }
         }
     }
@@ -795,30 +830,30 @@ pub(crate) mod tests {
         let mut s = EnrollmentSession::new(EnrollmentConfig::coverage_driven()).unwrap();
         s.cells.fill(1);
         assert_eq!(s.snapshot().sector_fill, [0.; 9]);
-        s.zone_units = [2; 9];
-        s.zone_units[0] = 4;
-        s.patches = vec![patch.clone(); 11];
+        s.zone_units = [3; 9];
+        s.zone_units[0] = 5;
+        s.patches = vec![patch.clone(); 16];
         assert_ne!(s.snapshot().next_guidance, GuidanceDirection::Complete);
         s.patches.push(patch.clone());
         assert_eq!(s.snapshot().next_guidance, GuidanceDirection::Complete);
         s.zone_units = [0; 9];
-        for count in 12..20 {
+        for count in 17..24 {
             s.patches = vec![patch.clone(); count];
             assert_ne!(s.snapshot().next_guidance, GuidanceDirection::Complete);
         }
         assert_eq!(s.feed_press(&anchor).outcome, EnrollOutcome::Completed);
         let snap = s.snapshot();
-        assert_eq!(snap.accepted_patches, 20);
-        assert!(lit_zones(&snap.sector_fill, 20) < 5);
-        assert_eq!(coverage_percent(&snap.sector_fill, 20, true), 100);
+        assert_eq!(snap.accepted_patches, 24);
+        assert!(lit_zones(&snap.sector_fill, 24) < 5);
+        assert_eq!(coverage_percent(&snap.sector_fill, 24, true), 100);
         assert_eq!(
             FingerTemplate::from_bytes(&s.template().unwrap().to_bytes())
                 .unwrap()
                 .patches()
                 .len(),
-            20
+            24
         );
-        assert_eq!(s.feed_press(&anchor).coverage.accepted_patches, 20);
+        assert_eq!(s.feed_press(&anchor).coverage.accepted_patches, 24);
     }
 
     #[test]
@@ -828,7 +863,7 @@ pub(crate) mod tests {
         fill[0] = 1.;
         assert_eq!(coverage_guidance(fill), GuidanceDirection::Right);
         assert_eq!(lit_zones(&fill, 8), 1);
-        assert_eq!(coverage_percent(&fill, 8, false), 67);
+        assert_eq!(coverage_percent(&fill, 8, false), 65);
         fill[7] = 0.;
         assert_eq!(coverage_guidance(fill), GuidanceDirection::Left);
         assert_eq!(coverage_percent(&[1.; 9], 12, false), 99);
@@ -858,6 +893,46 @@ pub(crate) mod tests {
             }),
             None
         );
+    }
+
+    #[test]
+    fn natural_center_transition_and_real_edge_duplicate_enforcement() {
+        let mut s = EnrollmentSession::new(EnrollmentConfig::coverage_driven()).unwrap();
+        for (i, angle) in [0., 0., 8., -8., 16.].into_iter().enumerate() {
+            let step = s.feed_press(&image(angle, 0., 0., false));
+            assert_eq!(step.outcome, EnrollOutcome::Accepted, "{step:?}");
+            assert_eq!(step.coverage.sector_fill[0], (i + 1) as f32 / 5.);
+            assert!(step.coverage.sector_fill[1..].iter().all(|&v| v == 0.));
+            assert_eq!(
+                step.coverage.next_guidance,
+                if i < 4 {
+                    GuidanceDirection::Center
+                } else {
+                    GuidanceDirection::Right
+                }
+            );
+        }
+        // A center repeat with fresh support still must not light an edge.
+        s.support.fill(false);
+        let before = s.snapshot();
+        let repeat = s.feed_press(&image(0., 0., 0., false));
+        assert_eq!(repeat.outcome, EnrollOutcome::RetryMoveFinger);
+        assert!(repeat.match_score > 0.82 && repeat.novel_ratio > 0.03);
+        assert_eq!(repeat.coverage.sector_fill, before.sector_fill);
+        assert_eq!(repeat.coverage.cells, before.cells);
+        assert_eq!(repeat.coverage.accepted_patches, 5);
+        // Overlap/novelty is NEVER required for real shifts or new tilt angles.
+        s.support.fill(true);
+        let shifted = s.feed_press(&image(0., 24., 0., false));
+        assert_eq!(shifted.outcome, EnrollOutcome::Accepted, "{shifted:?}");
+        assert_eq!(shifted.novel_ratio, 0.);
+        let tilted = s.feed_press(&image(-32., 0., 0., false));
+        assert_eq!(tilted.outcome, EnrollOutcome::Accepted, "{tilted:?}");
+        assert_eq!(tilted.coverage.accepted_patches, 7);
+        let disconnected = s.feed_press(&image(0., 0., 0., true));
+        assert!(disconnected.match_score <= VERIFY_THRESHOLD);
+        assert_eq!(disconnected.outcome, EnrollOutcome::Accepted);
+        assert_eq!(disconnected.coverage.accepted_patches, 8);
     }
 
     pub fn image(angle: f32, dx: f32, dy: f32, other: bool) -> RidgeImage {

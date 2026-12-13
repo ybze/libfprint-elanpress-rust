@@ -34,41 +34,52 @@ gui_state_coverage_percent (const GuiState *s)
   return elanpress_coverage_percent_values (s->sector_fill, s->accepted_stages,
                                            s->phase == GUI_PHASE_ENROLL_COMPLETE);
 }
+
+double
+gui_state_progress_fraction (const GuiState *s)
+{
+  double target = gui_state_coverage_driven (s) ? gui_state_coverage_percent (s) / 100. :
+                  CLAMP ((double) s->accepted_stages / MAX (1u, s->target_stages), 0., 1.);
+  double t = s->progress_us ? CLAMP ((g_get_monotonic_time () - s->progress_us) / 350000., 0., 1.) : 1.;
+  return s->progress_from + (target - s->progress_from) * t * t * (3 - 2 * t);
+}
+
 guint
 gui_state_coverage_step (const GuiState *s)
 {
   if (s->sector_fill[0] < .99)
     return 1;
-  for (guint i = 1; i < 9; i += 2)
-    if (s->sector_fill[i] < .49)
-      return 2;
-  return 3;
+  return 2;
 }
 
 void
 gui_state_enroll_complete (GuiState *s)
 {
+  s->progress_from = gui_state_progress_fraction (s);
+  s->progress_us = g_get_monotonic_time ();
   s->phase = GUI_PHASE_ENROLL_COMPLETE;
   s->finger_prompt = GUI_FINGER_NONE;
   s->next_guidance = GUI_GUIDANCE_COMPLETE;
   gboolean full = gui_state_lit_zones (s) == 5;
-  g_strlcpy (s->headline, full ? "All set! Full fingerprint covered" : "All set! Fingerprint enrolled", sizeof s->headline);
+  g_strlcpy (s->headline, "All set!", sizeof s->headline);
   gboolean capped = gui_state_coverage_driven (s) && !full;
   g_strlcpy (s->detail, capped ?
              "Enrollment limit reached. Some areas remain dim; test your print or enroll again." :
-             "Click Test Verify below to try unlocking", sizeof s->detail);
+             "Your full fingerprint is ready. Click Test Verify below to test.", sizeof s->detail);
 }
 
 static void
 enrollment_hint (GuiState *s)
 {
   if (gui_state_coverage_driven (s)) {
-    guint step = gui_state_coverage_step (s);
-    g_strlcpy (s->headline, step == 1 ? "Lift and rest the center of your finger" :
-               step == 2 ? "Shift slightly toward the highlighted edge" : "Tilt or shift a bit further onto the highlighted edge", sizeof s->headline);
-    g_strlcpy (s->detail, step == 1 ? "Lift between taps; rest naturally with small pressure variations" :
-               step == 2 ? "Lift between taps; let each highlighted edge touch the sensor" :
-               "Lift between taps; capture the wider edge with a comfortable tilt", sizeof s->detail);
+    gboolean center = s->sector_fill[0] < .99;
+    gboolean transition = s->sector_fill[1] == 0 && s->sector_fill[3] == 0 &&
+                          s->sector_fill[5] == 0 && s->sector_fill[7] == 0;
+    g_strlcpy (s->headline, center ? (s->accepted_stages == 0 ? "Touch the fingerprint sensor" :
+               "Lift and rest your finger") : "Now try another angle", sizeof s->headline);
+    g_strlcpy (s->detail, center ? "Keep pressing the center of your finger until the inner ridges glow" :
+               transition ? "Shift or tilt your finger further to capture the edges" :
+               "Move or tilt toward the highlighted gray edge until it lights up", sizeof s->detail);
   } else {
     gboolean center = s->accepted_stages < 3;
     g_strlcpy (s->headline, center ? "Lift and rest your finger" : "Great! Now scan the edges", sizeof s->headline);
@@ -99,6 +110,8 @@ gui_state_init (GuiState *s, const char *finger_name, uint32_t target_stages)
 void
 gui_state_apply_progress_print (GuiState *s, int completed_stages, FpPrint *print)
 {
+  s->progress_from = gui_state_progress_fraction (s);
+  s->progress_us = g_get_monotonic_time ();
   g_autoptr(GVariant) data = NULL;
   s->phase = GUI_PHASE_ENROLLING;
   s->retry_active = FALSE;
@@ -177,8 +190,8 @@ gui_state_apply_retry_message (GuiState *s, const char *raw_message)
   s->retry_active = TRUE;
   s->retry_border = TRUE;
   s->feedback_us = g_get_monotonic_time ();
-  s->finger_prompt = GUI_FINGER_LIFT;
-  g_strlcpy (s->headline, "Try another press", sizeof s->headline);
+  s->finger_prompt = GUI_FINGER_PLACE;
+  g_strlcpy (s->headline, s->sector_fill[0] >= .99 ? "Now try another angle" : "Lift and rest your finger", sizeof s->headline);
   g_strlcpy (s->detail, *clean ? clean : "Lift finger, then press steadily again.", sizeof s->detail);
   const char *invalid;
   if (!g_utf8_validate (s->detail, -1, &invalid))

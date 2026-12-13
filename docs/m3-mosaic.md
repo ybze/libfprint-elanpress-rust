@@ -9,14 +9,16 @@ this revision accessed no physical USB or system authentication.
 
 Latest numerical run (`private/m3-mosaic-eval.txt`, mode 0600):
 
-- **A1..A15 five-region enrollment:** **12 accepted patches, 100%, 5/5 regions**, first Completed at **A13**; one duplicate retry, no quality/overlap retries, **zero stalled accepts**. Every accepted press adds exactly one of twelve units. Further feeds are immutable. The exported `private/m3-mosaic.eptpl` is **105,658 bytes** (0600, `EPTPL001`), encode **25.155 ms**, decode/precompute **24.914 ms**.
-- The exported/decoded 12-patch template verifies held-out **B 10/10**, **C/MirrorB/VFlipB/Rot180B 0/40** (each negative group 0/10). Genuine range **0.831937850–0.898153543**, highest negative **0.631022513**, gap **0.200915337**. B four-worker mean/median/max **36.113/36.343/39.992 ms**; raw preprocessing + verify mean **38.457 ms**.
-- **All 15 A presses** independently exported for codec fidelity: **132,067 bytes**, encode **31.017 ms**, decode **31.484 ms**; B **10/10**, negatives **0/40**. Maximum score delta **0.002961665**, all **50/50 decisions identical** to the original floating gallery.
-- **20-patch A-only size/latency stress:** A15 plus five repeated A patches (no extra coverage or independent evidence), **176,082 bytes**, encode **42.484 ms**, decode **41.187 ms**. B **10/10**, negatives **0/40**; B mean/median/max **56.188/56.399/64.273 ms**. **B never enters any template.** Timings are load-sensitive.
-- Independent synthetic textures exercise coverage/guidance, not biometric accuracy: Center finishes at scan **4 (33%)**, all four mid-edges at **8 (67%)**, all four wider edges at **12 (100%, 5/5)**. Exact rounded percentages: **8,17,25,33,42,50,58,67,75,83,92,100**. Safety cap remains **20**; fixed-target C enrollment up to **28** and the 1..32-patch codec remain compatible.
+- **Historical A1..A15 enrollment:** **11 accepted patches, 65%, center full**, four duplicate retries, no quality/overlap retries, **zero stalled accepts**. It correctly remains incomplete: 15 historical presses cannot supply 17 accepted units. Export `private/m3-mosaic.eptpl`: **96,855 bytes** (0600), encode **24.757 ms**, decode/precompute **23.984 ms**.
+- Decoded partial template: **B 10/10**, **C/MirrorB/VFlipB/Rot180B 0/40** (each negative group0/10). Genuine range **0.808498085–0.898153543**, highest negative **0.631022513**, gap **0.177475572**. B four-worker mean/median/max **39.074/38.459/46.990 ms**; raw preprocessing + verify mean **42.522 ms**.
+- **All 15 A presses** for codec fidelity: **132,067 bytes**, encode **32.903 ms**, decode **36.856 ms**; B10/10, negatives0/40. Maximum score delta **0.002961665**, all50/50 decisions identical to original float gallery.
+- **17-patch A-only size/latency fixture:** A15 plus two repeated A patches (**not extra coverage or independent evidence**), **149,673 bytes**, encode **40.898 ms**, decode **39.697 ms**. B10/10, negatives0/40; four-worker B mean/median/max **61.605/58.744/72.565 ms**. All-group maximum **86.218 ms** (MirrorB); genuine verification meets the <80ms target in this run. **B never enters any template.** Timings depend on load.
+- Synthetic independent textures test progression, not biometric accuracy: center completes at **5 units (29%)**, then three symmetric edge passes end at **9 (53%),13 (76%),17 (100%)**. Exact percentages **6,12,18,24,29,35,41,47,53,59,65,71,76,82,88,94,100**. Cap24 tested independently; fixed C targets1..28 and codec1..32 remain compatible.
 
-**Matcher code and verification are unchanged**: full 2D BLPOC + fine detail +
-tangent + anisotropic uniqueness, strictly `score > 0.70` against every patch.
+**Only matcher rotation search expands**: coarse **−56..56° by8° (15 angles)**,
+adjacent4° samples around top coarse angles, existing0.5° refinement unchanged.
+Full2D BLPOC/fine detail/tangent/anisotropic uniqueness and **strict score >0.70**
+are untouched; synthetic ±50° genuine/mismatch/mirror regression passes.
 These inspected development sessions do not establish population FAR, independent
 validation or production readiness. No physical sensor was accessed.
 
@@ -63,45 +65,46 @@ orientation is reconstructed rather than saved. This is not a benchmark comparin
 two already-quantized identity galleries, nor a claim of historical M2 bit identity.
 No weights, support gates, detail channels or acceptance thresholds were removed.
 
-Broader M2 regression (`private/m3-m2-regression.txt`, 0600) reran **both** frame
-ablations, swapped/cropped galleries and all transforms. Full combined scores have
-zero false accepts in every required real/synthetic negative group. A LOO and
+Broader M2 regression (`private/m2-eval.txt`,0600) reran **both** frame
+ablations, swapped/cropped galleries and all transforms with the wider search.
+Full combined scores have zero false accepts in every required negative group. A LOO and
 swapped A remain 14/15, full B 10/10 and cropped B 9/10; sequential/four-worker
 scores and component ablations remain bit-identical. Diagnostic component-only
 ablations still false-accept and are never used for authorization.
 
 ## Windows Hello five-region enrollment (`mosaic.rs`)
 
-`ProcessedFrame` aliases `RidgeImage`; `process_record`/`feed_raw_sequence` share steady-five-frame fusion. Quality floors remain **1800 pixels AND contact >=0.23, coherence >=0.50, contrast >=80**. Clarity is diagnostic, not a relaxed gate. No matcher code, security threshold or anti-impostor checks change.
+`ProcessedFrame` aliases `RidgeImage`; `process_record`/`feed_raw_sequence` share steady-five-frame fusion. Quality floors remain **1800 pixels AND contact >=0.23, coherence >=0.50, contrast >=80**. Clarity remains diagnostic. Only the matcher rotation range changes; security threshold and all anti-impostor checks are untouched.
 
 The five regions match Microsoft's `WINBIO_EXTENDED_ENROLLMENT_STATUS.Fingerprint` fields: **Center, TopEdge, RightEdge, BottomEdge, LeftEdge**. The scan quotas/guidance here are our policy, not a claim about Microsoft's internal enrollment algorithm.
 
-C target **0** selects coverage-driven **min12/max20**. Explicit C targets **1..=28** retain fixed-count completion; Rust default remains target12/max20, and explicit Rust fixed targets allow up to32. EPTPL001, report layouts, signatures, enum values and API version **2** are unchanged; regenerated headers change coverage constants/comments only.
+C target **0** selects two-phase coverage-driven **17 units/max24**. Explicit C targets **1..=28** retain fixed-count completion and legacy four-center/two-edge fills; Rust default remains target12 (max24), explicit Rust fixed targets allow up to32. EPTPL001, report layouts, signatures, enum values and API version **2** are unchanged; regenerated header changes constants/comments only.
 
 The 80×48, 4px/cell heatmap retains saturating contact counts but **does not determine completion**. One accepted press credits exactly one real region:
 
 | Region | ABI slot | Units / fill |
 |---|---|---|
-| Center | 0 | 4: 0 / .25 / .50 / .75 / 1 |
-| Top | 1 (N) | 2: 0 / .50 / 1 |
-| Right | 3 (E) | 2: 0 / .50 / 1 |
-| Bottom | 5 (S) | 2: 0 / .50 / 1 |
-| Left | 7 (W) | 2: 0 / .50 / 1 |
+| Center | 0 | 5: 0 / .20 / .40 / .60 / .80 / 1 |
+| Top | 1 (N) | 3: 0 / .333 / .667 / 1 |
+| Right | 3 (E) | 3: 0 / .333 / .667 / 1 |
+| Bottom | 5 (S) | 3: 0 / .333 / .667 / 1 |
+| Left | 7 (W) | 3: 0 / .333 / .667 / 1 |
 
-Diagonal slots 2/4/6/8 are **min(adjacent cardinals)**, not independent scans, targets or percentage weights. This preserves the nine-float ABI/GVariant layout. Full-region counters count only these **five** regions at >=.99.
+Diagonal slots2/4/6/8 are **min(adjacent cardinals)**, not independent scans or percentage weights. Nine-float ABI/GVariant unchanged. GUI shows no numerical counts or percentages; internal full-region checks use only the five real slots at>=.99.
 
-- Until Center has four units, every quality-passing, nonduplicate press credits Center, regardless of connectivity or pose.
-- Afterwards, a connected score **>0.70** retains the composed true geometric pose. If **|x|>=18 OR |y|>=12**, classify the dominant cardinal by normalized displacement **|x|/18 vs |y|/12** (ties horizontal; x right, y down). Credit that actual region if it has <2 units.
-- Otherwise credit the **currently guided unfinished cardinal**, including disconnected presses, central angle/shift variation and a connected landing in an already-full region. There is **no second novelty gate that accepts a press without progress**. One scan never increments multiple real regions; derived diagonals may change smoothly too.
-- Guidance is Center until full, then the least-filled cardinal with stable ties **Right, Left, Top, Bottom**. This naturally scans all four mid-edges before all four wider edges. Coverage-driven cues never emit diagonals. Legacy fixed-count mode retains its enum and quality-retry override, with four initial Center cues.
+- **Phase1:** until Center has five units, credit Center regardless of connectivity/pose. RetryMoveFinger only when **patches>=2 AND connected AND score>.90 AND novel<.03 AND min_angle<6° AND min_distance<6px**. Natural variation is deliberately forgiving.
+- **Phase2:** before crediting any edge, reject **connected AND score>.82 AND min_distance<18px AND min_angle<12°**, including re-pressing an enrolled center. Novelty is irrelevant to this gate: fresh projected support must not hide a near-duplicate. Retry leaves gallery/grid/fills unchanged.
+- Otherwise **accept immediately**, even disconnected score0 outer edges. Never require overlap; RetryNeedOverlap is never emitted. If connected and **|x|>=18 OR |y|>=12**, classify the dominant cardinal by **|x|/18 vs |y|/12** (horizontal ties), and credit it if below3 units.
+- Otherwise credit the **currently guided unfinished cardinal**; an accepted press always advances exactly one real unit. Angle changes, low scores and already-full landed regions must not silently stall progress.
+- Center guidance until full; then least-filled cardinal, stable ties **Right, Left, Top, Bottom**, three symmetric depth passes. No diagonal coverage guidance. Legacy fixed-target mode retains its old duplicate gate and four-center cues.
 - Disconnected nominal placements are only UI hints: Center `(0,0)`, Top/Bottom `(0,±42)`, Right/Left `(±75,0)`, second-edge coordinates ×**1.4**. A compact 32×16px elliptical hint is stamped; connected contacts retain their real full projection. A separate full projected support grid measures novelty.
-- The gentle exact-duplicate guard is unchanged: **patches>=2 AND connected AND score>.86 AND novel<.04 AND min_angle<8° AND min_distance<8px** returns RetryMoveFinger, without accepting or mutating gallery/grid/units. A6 replay checks exercise this even after disconnected nominal placement.
+- The recorded `private/gui-enroll/live-debug.log` has seven accepted matches around .876–.930 in the old12-patch run. Its novelty-dependent retry gate could still award edge credit to strong near-repeats. The new phase2 distance/angle gate blocks these regardless of novelty, while allowing real moves. Scores alone do not establish anatomical location; independent guided hardware validation remains necessary.
 
-Completion requires **>=12 patches AND all five regions full**, or the **20-patch safety ceiling**. Normal progression always finishes with **12 accepted scans (4+2+2+2+2)**; retries do not count. Completed feeds are immutable. The ceiling is defensive, not normally reachable via public quality-passing feeds with guaranteed unit credit.
+Completion requires **center5 AND each cardinal3**, or **24 accepted patches**. Normal progression finishes with **17 accepted presses (5+3+3+3+3)**; retries do not count, completed feeds are immutable. The cap is defensive and not normally reachable through public feeds with guaranteed unit credit. Tests simulate deficient internal credits to exercise it.
 
-Rust/driver/GUI percentage is **round(100 * (4*Center + 2*(Top+Right+Bottom+Left)) / 12)**, capped **99** until Completed and **100** afterwards. `snapshot.progress` remains raw grid occupancy. A defensive capped completion never fabricates full region fills.
+Rust/driver/GUI percentage is **round(100*(5*Center+3*(Top+Right+Bottom+Left))/17)**, capped99 until Completed and100 afterwards. `snapshot.progress` stays raw grid occupancy. Cap completion never fabricates region fills; GUI warns if any remain dim.
 
-These are **guided scan credits, not proof of measured anatomical coverage**. In particular, fallback credits trust that the user follows the highlighted cue. Historical unguided A reaching 100% proves progression and held-out matching, not physical four-edge capture or improved edge TAR; a fresh guided real-sensor study remains necessary.
+These remain **guided scan credits, not proof of anatomical coverage**. Fallback credits trust compliance with the cue. Historical unguided A now truthfully remains partial; synthetic completion proves progression only, not real four-edge capture or improved live-edge TAR. A fresh guided study is still necessary.
 
 Enrollment trusts quality, **not identity**: the same finger must be presented throughout a trusted enrollment. Verification still compares all stored patches without a geometric score bonus. Guided disconnected coverage is illustrative, not a calibrated reconstruction.
 
@@ -164,7 +167,7 @@ private/test-core-ffi-debug
 # Repeat build/link/run with --release and target/release/libelanpress_core.a.
 cargo run --release --offline -p elanpress-bench -- mosaic-eval private/raw-dataset
 cargo run --release --offline -p elanpress-bench -- eval private/raw-dataset \
-  > private/m3-m2-regression.txt
+  > private/m2-eval.txt
 ```
 
-**62 workspace tests passed** (40 core, 20 capture unit, one offline capture CLI, one bench), plus doc tests. Coverage tests exercise connected/disconnected one-real-region updates, novel=0/full-landed-region fallback, cardinal geometric precedence/boundaries, derived diagonals, exact percentage/cue sequences, 12-scan completion, duplicate nonmutation, the 12-patch floor, 20-patch safety ceiling/codec, immutable completion and fixed-count mode. Existing quality, matcher anti-impostor, hostile codec, pose/sign and ownership tests remain enabled. Clippy `-D warnings`, fmt, regenerated-header byte comparison, strict debug/release C FFI, isolated driver and GUI checks pass. C integration/state tests also pass ASan/UBSan with leaks; Rust/upstream libraries are not sanitizer-instrumented. Numerical report and exported template remain under `private/` (0600). No physical USB, system authentication changes, biometric export outside `private/` or git commit.
+**64 workspace tests passed** (42 core,20 capture unit,one offline capture CLI,one bench), plus doc tests. Tests include ±50° genuine and strong mismatch/mirror rejection, five natural center feeds→edge transition, phase2 center-repeat rejection despite fresh support, real shift/tilt/disconnected acceptance, per-accept progress, three depth passes/diagonals/exact percentages,17-unit completion, cap24/codec, immutable completion and legacy fixed-target mode. Existing quality/anti-impostor/hostile codec/pose/ownership tests remain enabled. Clippy `-D warnings`, fmt, generated-header byte comparison, strict debug/release C FFI, driver3/3 and GUI6/6 suites pass, including normal+ASan/UBSan/leaks C runs. Rust/upstream libraries are not sanitizer-instrumented. Numerical reports/template stay in `private/`0600. No USB, system authentication changes, biometric export or git commit.

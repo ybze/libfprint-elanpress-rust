@@ -31,7 +31,7 @@ static void close_and_quit (App *a);
 static void
 redraw (App *a)
 {
-  gtk_widget_set_sensitive (a->verify_button, !a->stopping && !a->busy && (a->saved || a->demo_stage >= 12));
+  gtk_widget_set_sensitive (a->verify_button, !a->stopping && !a->busy && (a->saved || a->demo_stage >= 17));
   gtk_widget_set_sensitive (a->enroll_button, !a->stopping && !a->busy && (a->demo || (a->device && fp_device_is_open (a->device))));
   gtk_widget_queue_draw (a->canvas);
 }
@@ -289,6 +289,20 @@ opened_cb (GObject *source, GAsyncResult *result, gpointer user_data)
   }
 }
 
+/* Frame-clock rendering keeps bar easing and the target pulse smooth without
+ * changing the demo/capture state machine's 100ms timer. */
+static gboolean
+animate_cb (GtkWidget *widget, GdkFrameClock *clock, gpointer user_data)
+{
+  const GuiState *s = user_data;
+  (void) clock;
+  if (s->phase == GUI_PHASE_ENROLLING ||
+      (s->progress_us && g_get_monotonic_time () - s->progress_us < 350000))
+    gtk_widget_queue_draw (widget);
+  return G_SOURCE_CONTINUE;
+}
+
+
 static void
 draw_cb (GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer user_data)
 {
@@ -358,6 +372,7 @@ activate_cb (GtkApplication *application, gpointer user_data)
   gtk_widget_set_hexpand (a->canvas, TRUE);
   gtk_widget_set_vexpand (a->canvas, TRUE);
   gtk_drawing_area_set_draw_func (GTK_DRAWING_AREA (a->canvas), draw_cb, a, NULL);
+  gtk_widget_add_tick_callback (a->canvas, animate_cb, &a->state, NULL);
   gtk_box_append (GTK_BOX (box), a->canvas);
   GtkWidget *bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
   gtk_widget_set_margin_start (bar, 28);
@@ -461,11 +476,11 @@ main (int argc, char **argv)
            .demo = demo_window, .verify_first = verify};
   gui_state_init (&a.state, finger_name, 0);
   if (demo_png || demo_outer_png || demo_retry_png || demo_complete_png) {
-    gui_demo_state (&a.state, finger_name, demo_complete_png ? 12 : demo_outer_png || demo_retry_png ? 10 : 7);
+    gui_demo_state (&a.state, finger_name, demo_complete_png ? 17 : demo_outer_png || demo_retry_png ? 11 : 3);
     if (demo_retry_png) {
       static const char *const tokens[] = {"center", "up", "up-right", "right", "down-right", "down", "down-left", "left", "up-left"};
       g_autofree char *message = g_strdup_printf (
-        "Same exact spot — shift slightly or tilt finger [guidance=%s reason=duplicate]",
+        "Already scanned — shift further or tilt finger toward the highlighted area [guidance=%s reason=duplicate]",
         tokens[MIN ((guint) a.state.next_guidance, 8u)]);
       gui_state_apply_retry_message (&a.state, message);
       gui_state_apply_finger_status (&a.state, FP_FINGER_STATUS_NEEDED);

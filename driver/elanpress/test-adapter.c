@@ -391,7 +391,7 @@ main (int argc, char **argv)
   }
   g_assert_cmpuint (last_progress, ==, 100);
   self->enroll_stage = last_progress = 0;
-  report.accepted_patches = 12;
+  report.accepted_patches = 17;
   report.sector_fill[0] = (float) CENTER_LIT_FILL;
   for (guint z = 1; z < 9; z++)
     report.sector_fill[z] = (float) OUTER_LIT_FILL;
@@ -401,6 +401,17 @@ main (int argc, char **argv)
   report.outcome = ELANPRESS_ENROLL_OUTCOME_COMPLETED;
   elanpress_report_enroll_progress (self, &report, grid);
   g_assert_cmpuint (last_progress, ==, 100);
+  /* Exercise the production log path, including every real v2 verify field. */
+  ElanpressVerifyReport verify = { .matched = 1, .score = .875f, .quality_ok = 1,
+                                  .overlap_pixels = 2345, .consistent_neighbors = 2,
+                                  .best_patch_index = 3, .contact_fraction = .75f };
+  self->num_frames = 8;
+  self->t0_us = g_get_monotonic_time ();
+  g_test_expect_message ("libfprint", G_LOG_LEVEL_DEBUG,
+                         "*press action=verify matched=1 score=0.875000 quality_ok=1 overlap_pixels=2345 consistent_neighbors=2 best_patch_index=3 contact=0.750000 frames=8 duration_ms=*");
+  elanpress_verify_summary (self, &verify, TRUE, TRUE);
+  g_test_assert_expected_messages ();
+
   g_object_unref (cancellable);
   g_print ("PASS: real adapter SSM: steady/max-frames/max-time/lift, calibration order/skip/stall/error, malformed frames, cancellation, progress image ownership\n");
   return 0;

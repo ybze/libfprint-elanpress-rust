@@ -60,7 +60,7 @@ check_guidance (void)
       g_autofree gchar *tag = g_strdup_printf ("[guidance=%s reason=duplicate]", tokens[i]);
       g_assert_cmpstr (elanpress_guidance_token (i), ==, tokens[i]);
       g_assert_true (g_str_has_suffix (message, tag));
-      g_assert_true (g_str_has_prefix (message, "Same exact spot — shift slightly or tilt finger"));
+      g_assert_true (g_str_has_prefix (message, "Already scanned — shift further or tilt finger toward the highlighted area"));
     }
   g_assert_cmpstr (elanpress_guidance_token (ELANPRESS_GUIDANCE_COMPLETE), ==, "center");
   g_assert_cmpstr (elanpress_guidance_token ((ElanpressGuidance) -1), ==, "center");
@@ -128,7 +128,7 @@ check_coverage_enrollment (guint target)
   if (target == 0) {
     double fill[9];
     for (guint i = 0; i < 9; i++) fill[i] = r.sector_fill[i];
-    g_assert_cmpuint (r.accepted_patches, ==, 12);
+    g_assert_cmpuint (r.accepted_patches, ==, 17);
     g_assert_cmpuint (elanpress_lit_zones (fill, r.accepted_patches), ==, 5);
   } else
     g_assert_cmpuint (r.accepted_patches, ==, target);

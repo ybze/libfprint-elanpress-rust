@@ -32,8 +32,8 @@ elanpress_coverage_percent_values (const double fill[9], unsigned accepted, int 
   (void) accepted;
   double units = 0;
   for (unsigned i = 0; i < 9; i += i == 0 ? 1 : 2)
-    units += (isfinite (fill[i]) ? fmin (1., fmax (0., fill[i])) : 0.) * (i == 0 ? 4 : 2);
-  double pct = round (100. * units / 12.);
+    units += (isfinite (fill[i]) ? fmin (1., fmax (0., fill[i])) : 0.) * (i == 0 ? 5 : 3);
+  double pct = round (100. * units / 17.);
   return (unsigned) fmin (99., fmax (0., pct));
 }
 

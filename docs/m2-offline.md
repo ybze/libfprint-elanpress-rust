@@ -10,7 +10,7 @@ rotated B. However, A LOO is 14/15, swapped-gallery A is 14/15 and cropped-galle
 B is 9/10. Full-gallery B remains 10/10. These genuine rejects are not hidden by
 lowering the threshold or excluding presses.
 
-Fusion preprocessing is **3.119 ms/press**, or **3.307 including gallery FFT**,
+Historical M2-B baseline: fusion preprocessing is **3.119 ms/press**, or **3.307 including gallery FFT**,
 versus M2-A's 83.091 including FFT. Sequential matching is 105.380 ms/probe and
 four-worker matching 40.076, versus 117.152 and 46.425. Timing depends on load.
 
@@ -21,6 +21,43 @@ local inflation and component ablations. M2-A reports are retained locally as
 `private/m2-a-{eval,diagnose}.txt`. No biometric images/templates are exported.
 No USB, `work/`, system authentication, C ABI or checked-in header changes; no
 commit. Existing unrelated working-tree changes are preserved.
+
+
+## Current ±56° rotation regression
+
+The current matcher expands only the coarse rotation sweep to **−56..56° by8°
+(15 angles)**, with adjacent±4° samples around the top coarse angles and unchanged
+0.5° hierarchical refinement. No weights, contact/overlap/detail/uniqueness or
+anti-impostor checks change; authorization remains **strict score >0.70**.
+Synthetic **+50° and−50°** fingerprints match above0.70; mismatched/mirrored
+patterns stay below0.55 in the new regression.
+
+The rerun `private/m2-eval.txt` (0600), both nearest200ms and steady5 fusion:
+
+| Capture | B vs A | Real C vs A | Real C vs swapped B | Mirror/VFlip/Rot180 B | A LOO / swapped A | Cropped B |
+|---|---|---|---|---|---|---|
+| 200ms | 10/10 | 0/10 | 0/10 | 0/30 | 14/15 /14/15 | 9/10 |
+| Fusion | 10/10 | 0/10 | 0/10 | 0/30 | 14/15 /14/15 | 9/10 |
+
+Four-worker14/15-patch gallery latency including shared probe rotations:
+**41.907ms** mean(200ms), **41.973ms** mean(fusion); sequential102.011/105.232ms.
+Preprocessing-only2.777/2.972ms. Fusion B minimum0.832118571, real C maximum
+0.501182139 (A-gallery)/0.561402917 (swapped). Synthetic maxima: mirror
+0.631410897, VFlip0.452459365, Rot1800.379183620. Nearest200ms mirror maximum
+0.666203380 remains below threshold. These are inspected development observations,
+not population FAR or independent blind validation.
+
+`mosaic-eval` also passes B10/10 and0/40 negatives. Its **17-patch A-only latency
+fixture** (A15+2 repeats, not new coverage) gives four-worker genuine mean/median/max
+**61.605/58.744/72.565ms**,149,673 bytes; all-group maximum86.218ms(MirrorB).
+Historical A enrollment correctly remains partial at11 accepted/65%; synthetic
+public feeds demonstrate17-unit completion and cap24 has a separate regression.
+See `m3-mosaic.md`. C ABI remains v2, zero crates.io dependencies. **64 workspace
+tests**, clippy/fmt, generated header comparison, strict C debug/release and
+isolated driver/GUI normal+ASan/UBSan tests pass. No hardware/system changes.
+
+The sections/tables below retain the historical M2-B ablation baseline; use the
+current private report and this section for the widened search's exact metrics.
 
 ## Reproduction and protocol
 
@@ -80,7 +117,7 @@ are ignored, not subtracted wholesale. No absolute DC touch threshold is used.
 
 Coarse half-resolution BLPOC remains a **pose proposer**, never identity proof.
 Probe rotations are immutable and shared across the gallery. An 8-degree sweep
-is followed by adjacent 4-degree samples around the four strongest coarse angles;
+now spans **−56..56° (15 angles)**, followed by adjacent4° samples around the four strongest coarse angles;
 three peaks/angle and four distinct pose basins are retained. Refinement reaches
 0.5px/0.5deg, using stride 4 initially and stride 3 finally, resetting the objective
 at each resolution. Two best refined candidates undergo verification; exact

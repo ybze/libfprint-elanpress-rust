@@ -430,6 +430,19 @@ elanpress_press_summary (FpiDeviceElanPress *self, const char *action, guint sta
           action, stage, outcome, score, novelty, contact, clarity, self->num_frames, duration_ms);
 }
 
+/* Verify ABI v2 has no clarity: log only real verification evidence. */
+static void
+elanpress_verify_summary (FpiDeviceElanPress *self, const ElanpressVerifyReport *report,
+                          gboolean matched, gboolean quality_ok)
+{
+  guint duration_ms = self->num_frames ? (g_get_monotonic_time () - self->t0_us) / 1000 : 0;
+  fp_dbg ("press action=verify matched=%d score=%.6f quality_ok=%d overlap_pixels=%u consistent_neighbors=%u best_patch_index=%d contact=%.6f frames=%u duration_ms=%u",
+          matched, report->score, quality_ok, report->overlap_pixels,
+          report->consistent_neighbors, report->best_patch_index,
+          report->contact_fraction, self->num_frames, duration_ms);
+}
+
+
 static void
 elanpress_enroll_touch_done (FpiSsm *ssm, FpDevice *dev, GError *error)
 {
@@ -524,13 +537,13 @@ elanpress_match_touch_done (FpiSsm *ssm, FpDevice *dev, GError *error)
   gboolean identify = fpi_device_get_current_action (dev) == FPI_DEVICE_ACTION_IDENTIFY;
   gboolean quality_ok = FALSE;
   float best_score = -1;
-  float diagnostic_score = 0, contact = 0;
+  ElanpressVerifyReport diagnostic = { .best_patch_index = -1 };
   gint best_index = -1;
   (void) ssm;
   elanpress_wait_for_lift (self);
   if (error && error->domain != FP_DEVICE_RETRY)
     {
-      elanpress_press_summary (self, "verify", 0, -1, 0, 0, 0, 0);
+      fp_dbg ("press action=verify error=%s frames=%u", error->message, self->num_frames);
       elanpress_finish (dev, NULL, error);
       return;
     }
@@ -542,15 +555,15 @@ elanpress_match_touch_done (FpiSsm *ssm, FpDevice *dev, GError *error)
                                               self->frames, self->timestamps, self->num_frames,
                                               self->background, 4, &report) != ELANPRESS_STATUS_OK)
           {
-            elanpress_press_summary (self, "verify", 0, -2, 0, 0, 0, 0);
+            fp_dbg ("press action=verify error=core-rejected frames=%u", self->num_frames);
             elanpress_finish (dev, NULL, fpi_device_error_new_msg (FP_DEVICE_ERROR_GENERAL, "Rust verification rejected burst"));
             return;
           }
         fp_dbg ("candidate %u score=%.6f matched=%d quality_ok=%d overlap_pixels=%u consistent_neighbors=%u best_patch_index=%d",
                 i, report.score, report.matched, report.quality_ok, report.overlap_pixels,
                 report.consistent_neighbors, report.best_patch_index);
-        diagnostic_score = MAX (diagnostic_score, report.score);
-        contact = MAX (contact, report.contact_fraction);
+        if (report.score >= diagnostic.score)
+          diagnostic = report;
         quality_ok |= report.quality_ok;
         if (report.quality_ok && report.matched && report.score > best_score)
           {
@@ -558,8 +571,7 @@ elanpress_match_touch_done (FpiSsm *ssm, FpDevice *dev, GError *error)
             best_index = i;
           }
       }
-  elanpress_press_summary (self, "verify", 0, error ? -1 : best_index >= 0 ? 1 : 0,
-                           diagnostic_score, 0, contact, NAN); /* v2 verify has no clarity field */
+  elanpress_verify_summary (self, &diagnostic, best_index >= 0, quality_ok);
   if (!quality_ok)
     {
       /* verify/identify_report is ONCE per action (result_reported invariant).

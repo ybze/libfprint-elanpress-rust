@@ -35,7 +35,7 @@ fn synthetic_coverage_check(
     let mut session = EnrollmentSession::new(EnrollmentConfig::coverage_driven())?;
     let mut random = 0x1357_9bdfu32;
     let mut last_pct = 0;
-    for press in 1..=12 {
+    for press in 1..=17 {
         let mut contact = reference.clone();
         contact.mask = (0..7800)
             .map(|i| {
@@ -70,7 +70,7 @@ fn synthetic_coverage_check(
             let count = decoded.patches().len();
             let frozen = session.feed_press(&contact);
             return Ok(lit_zones(&snap.sector_fill, count) == 5
-                && count == 12
+                && count == 17
                 && pct == 100
                 && frozen.coverage.accepted_patches == count);
         }
@@ -280,7 +280,7 @@ pub fn run(sessions: &Sessions) -> Result<(), Box<dyn Error>> {
     let decode_ms = start.elapsed().as_secs_f64() * 1000.;
     writeln!(
         report,
-        "MOSAIC accepted={} target=0 min=12 max=20 from_A=15 first_complete_at_A={} retries_quality={} retries_overlap={} retries_duplicate={} completed={} bytes={} stalled_accepts={stalled_accepts} construct_serialize_ms={encode_ms:.3} deserialize_precompute_ms={decode_ms:.3}",
+        "MOSAIC accepted={} target=0 min=17 max=24 from_A=15 first_complete_at_A={} retries_quality={} retries_overlap={} retries_duplicate={} completed={} bytes={} stalled_accepts={stalled_accepts} construct_serialize_ms={encode_ms:.3} deserialize_precompute_ms={decode_ms:.3}",
         stitched.patches().len(),
         completed_at.unwrap_or(0),
         retries[0],
@@ -350,9 +350,9 @@ pub fn run(sessions: &Sessions) -> Result<(), Box<dyn Error>> {
         min_genuine - max_impostor,
         start.elapsed().as_secs_f64() * 100.
     )?;
-    // Size/latency stress ONLY: A15 plus five repeated A patches, NEVER held-out B.
+    // Size/latency stress ONLY: A15 plus two repeated A patches, NEVER held-out B.
     // Repetition adds no coverage or independent biometric evidence.
-    let stress_patches = (0..20)
+    let stress_patches = (0..17)
         .map(|i| TemplatePatch::from_frame(&images[i % 15], CanvasPose::default()))
         .collect::<Result<Vec<_>, _>>()?;
     let start = Instant::now();
@@ -362,7 +362,7 @@ pub fn run(sessions: &Sessions) -> Result<(), Box<dyn Error>> {
     let stress = FingerTemplate::from_bytes(&stress_blob)?;
     writeln!(
         report,
-        "STRESS A-only 20 patches (15+5 repeated, NOT completed coverage) bytes={} encode_ms={stress_encode_ms:.3} decode_ms={:.3}",
+        "STRESS A-only 17 patches (15+2 repeated, NOT completed coverage) bytes={} encode_ms={stress_encode_ms:.3} decode_ms={:.3}",
         stress_blob.len(),
         start.elapsed().as_secs_f64() * 1000.
     )?;
@@ -396,14 +396,15 @@ pub fn run(sessions: &Sessions) -> Result<(), Box<dyn Error>> {
         && decisions_identical
         && fidelity_fa == 0
         && mosaic_fa == 0
-        && stitched.patches().len() == 12
+        // A has only 15 historical presses, fewer than the 17 required units.
+        // Do not inject B or duplicate A to manufacture completed coverage.
+        && stitched.patches().len() <= 15
         && stalled_accepts == 0
-        && session.snapshot().next_guidance == GuidanceDirection::Complete
         && synthetic_coverage_check(&images[0], &mut report)?
         && tar == 10;
     writeln!(
         report,
-        "Required codec/security/completion/TAR checks pass={passed}; verification threshold and matcher unchanged. Enrollment trusts quality, not identity: never inject other fingers during enrollment."
+        "Required codec/security/17-unit synthetic completion/TAR checks pass={passed}; verification threshold and anti-impostor checks unchanged. Historical A enrollment may remain partial. Enrollment trusts quality, not identity: never inject other fingers during enrollment."
     )?;
     write_private_file(Path::new("private/m3-mosaic-eval.txt"), report.as_bytes())?;
     println!("{report}");

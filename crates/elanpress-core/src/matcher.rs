@@ -176,7 +176,7 @@ impl Matcher {
     }
     /// Rotation spectra are shared across ALL gallery patches for a probe.
     pub fn prepare_probe(&self, frame: PreparedFrame) -> PreparedProbe {
-        let rotations = (-10..=10)
+        let rotations = (-14..=14)
             .map(|i| {
                 let a = i as f32 * 4.;
                 (a, spectrum(&self.fft, &frame.alignment, a))
@@ -306,7 +306,7 @@ impl Matcher {
         poses.sort_by(|a, b| b.psr.total_cmp(&a.psr));
         let mut angles = Vec::new();
         for p in &poses {
-            let index = ((p.angle + 40.) / 4.).round() as usize;
+            let index = ((p.angle + 56.) / 4.).round() as usize;
             if !angles.contains(&index) {
                 angles.push(index);
             }
@@ -1085,6 +1085,33 @@ mod tests {
         }
         crate::preprocess::extract(&raw, &[], 150, 52, 0.).unwrap()
     }
+    #[test]
+    fn wide_angle_genuine_and_negatives() {
+        let m = Matcher::new();
+        let a = m.prepare(distinctive(0., 0., 0.));
+        for angle in [-50., 50.] {
+            let b = m.prepare_probe(m.prepare(distinctive(angle, 0., 0.)));
+            let hit = m.compare(&a, &b);
+            assert!(hit.score > 0.70, "angle={angle} {hit:?}");
+            assert!((hit.angle_deg + angle).abs() < 3., "{hit:?}");
+        }
+        let miss = m.compare(
+            &a,
+            &m.prepare_probe(m.prepare(synthetic(50., 0., 0., true))),
+        );
+        assert!(miss.score < 0.55, "{miss:?}");
+        let mut mirror = distinctive(0., 0., 0.);
+        for row in mirror.pixels.chunks_mut(150) {
+            row.reverse();
+        }
+        for row in mirror.mask.chunks_mut(150) {
+            row.reverse();
+        }
+        mirror.orientation = normalized_orientation(&mirror.pixels, &mirror.mask, 150, 52);
+        let miss = m.compare(&a, &m.prepare_probe(m.prepare(mirror)));
+        assert!(miss.score < 0.55, "{miss:?}");
+    }
+
     #[test]
     fn two_dimensional_detail_rejects_stripes_and_mirror() {
         let m = Matcher::new();

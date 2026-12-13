@@ -32,6 +32,8 @@ typedef struct {
   gboolean retry_active;
   gboolean retry_border, preparing_verify;
   gint64 feedback_us; /* Completed press pulse; no GTK dependency. */
+  double progress_from;
+  gint64 progress_us; /* UI-only bar animation; never changes telemetry. */
 } GuiState;
 
 void gui_state_init (GuiState *s, const char *finger_name, uint32_t target_stages);
@@ -44,4 +46,5 @@ gboolean gui_state_coverage_driven (const GuiState *s);
 guint gui_state_lit_zones (const GuiState *s);
 guint gui_state_coverage_percent (const GuiState *s);
 guint gui_state_coverage_step (const GuiState *s);
+double gui_state_progress_fraction (const GuiState *s);
 void gui_state_enroll_complete (GuiState *s);

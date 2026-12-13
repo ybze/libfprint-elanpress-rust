@@ -52,12 +52,12 @@ def luminance(rgb):
     c = [v / 255 for v in rgb]
     c = [v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in c]
     return sum(a * b for a, b in zip(c, (.2126, .7152, .0722)))
-# heatmap is alpha <=195/255, then multiplied by .10; RGB max=(105,240,251).
-for bg in ((13, 21, 36), tuple(a * (1 - .10 * 195 / 255) + b * .10 * 195 / 255
-                              for a, b in zip((13, 21, 36), (105, 240, 251)))):
-    ridge = tuple(.95 * a + .05 * b for a, b in zip((128, 148, 176), bg))
+# heatmap is alpha <=195/255, multiplied by .01; opaque #7084a0 ridges.
+for bg in ((8, 13, 22), tuple(a * (1 - .01 * 195 / 255) + b * .01 * 195 / 255
+                             for a, b in zip((8, 13, 22), (105, 240, 251)))):
+    ridge = (112, 132, 160)
     contrast = (luminance(ridge) + .05) / (luminance(bg) + .05)
-    assert contrast >= 4.5, contrast
+    assert contrast >= 5., contrast
     print(f'PASS: unscanned ridge contrast {contrast:.2f}:1')
 for p in (Path('target/gui/demo-preview.png'), Path('target/gui/demo-outer-preview.png'), Path('target/gui/demo-retry-preview.png'), Path('target/gui/demo-complete-preview.png')):
     b = p.read_bytes()

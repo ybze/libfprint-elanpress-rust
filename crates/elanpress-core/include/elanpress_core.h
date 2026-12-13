@@ -29,9 +29,9 @@
 
 #define OUTER_LIT_FILL 0.99
 
-#define COVERAGE_MIN_PATCHES 12
+#define COVERAGE_MIN_PATCHES 17
 
-#define COVERAGE_MAX_PATCHES 20
+#define COVERAGE_MAX_PATCHES 24
 
 /**
  * Status codes returned by C FFI functions.
@@ -181,7 +181,7 @@ enum ElanpressStatus elanpress_core_frame_diff(const uint16_t *a,
 
 /**
  * Only supported dimensions are 150x52. Target 0 selects coverage-driven mode:
- * min 12, max 20 accepted patches; complete at five full regions or at 20.
+ * Five center + three units per cardinal edge; safety ceiling 24 accepted patches.
  * Targets 1..=28 retain fixed-count completion. Returns NULL on error.
  */
 struct ElanpressEnrollSession *elanpress_enroll_new(uint32_t width,

@@ -99,8 +99,9 @@ band_clip (cairo_t *cr, guint zone, guint band)
     cairo_clip (cr);
     return;
   }
-  oval (cr, band == 1 ? 76 : 112, band == 1 ? 100 : 148);
-  oval (cr, band == 1 ? 36 : 76, band == 1 ? 48 : 100);
+  const double rx[] = {36, 62, 87, 112}, ry[] = {48, 81, 115, 148};
+  oval (cr, rx[band], ry[band]);
+  oval (cr, rx[band - 1], ry[band - 1]);
   cairo_set_fill_rule (cr, CAIRO_FILL_RULE_EVEN_ODD);
   cairo_clip (cr);
   cairo_set_fill_rule (cr, CAIRO_FILL_RULE_WINDING);
@@ -140,35 +141,37 @@ finger (cairo_t *cr, const GuiState *s, guint accent)
   cairo_save (cr);
   oval (cr, 112, 148);
   cairo_clip (cr);
-  color (cr, 0x0d1524, 1);
+  color (cr, 0x080d16, 1);
   cairo_paint (cr);
   cairo_push_group (cr);
   heatmap (cr, s);
   cairo_pop_group_to_source (cr);
-  cairo_paint_with_alpha (cr, .10);
-  /* #8094b0 at .95: 5.44:1 over slate; >4.5 even over the density glow. */
-  ridges (cr, 0x8094b0, .95, 2.6);
+  cairo_paint_with_alpha (cr, .01);
+  /* Opaque silver-gray: >=5:1 even over the faint density glow. */
+  ridges (cr, 0x7084a0, 1, 2.6);
   for (guint z = 0; z < 9; z += z == 0 ? 1 : 2) {
-    for (guint band = z == 0 ? 0 : 1; band <= (z == 0 ? 0u : 2u); band++) {
+    for (guint band = z == 0 ? 0 : 1; band <= (z == 0 ? 0u : 3u); band++) {
       double fill = CLAMP (s->sector_fill[z], 0., 1.);
-      gboolean lit = z == 0 ? fill >= .99 : fill >= (band == 1 ? .49 : .99);
+      gboolean lit = z == 0 ? fill >= .99 : fill + .001 >= band / 3.;
       cairo_save (cr);
       band_clip (cr, z, band);
       if (success || failed || lit || (z == 0 && fill > 0)) {
         guint rgb = success ? 0x10b981 : failed ? 0xfb7185 : z == 0 ? 0x10b981 : 0x22d3ee;
-        double light = success || failed || lit ? 1 : .4 + .5 * fill;
+        double light = success || failed || lit ? 1 : .35 + .65 * fill;
         ridges (cr, rgb, light * .07, 12);
         ridges (cr, rgb, light * .18, 6);
         ridges (cr, rgb, light, 2.8);
       }
-      guint target_band = z == 0 ? 0 : fill < .49 ? 1 : 2;
+      guint target_band = z == 0 ? 0 : MIN (3u, (guint) floor ((fill + .001) * 3) + 1);
       if (!success && !failed && !lit && z == (guint) s->next_guidance && band == target_band) {
         double pulse = .5 + .5 * sin (g_get_monotonic_time () / 450000.);
         guint rgb = s->retry_active ? 0xfbbf24 : 0x38bdf8;
-        color (cr, rgb, .14 + pulse * .08);
+        color (cr, rgb, z == 0 ? .025 + pulse * .015 : .14 + pulse * .08);
         cairo_paint (cr);
-        ridges (cr, rgb, .25, 12);
-        ridges (cr, rgb, .85 + pulse * .15, 3.4);
+        if (z != 0 || fill == 0) {
+          ridges (cr, rgb, z == 0 ? .10 : .25, 12);
+          ridges (cr, rgb, z == 0 ? .30 + pulse * .10 : .85 + pulse * .15, 3.4);
+        }
       }
       cairo_restore (cr);
     }
@@ -245,23 +248,16 @@ gui_render_canvas (cairo_t *cr, int width, int height, const GuiState *s)
     pill = "READY";
   double fraction;
   if (gui_state_coverage_driven (s)) {
-    guint pct = gui_state_coverage_percent (s);
-    fraction = pct / 100.;
-    guint step = gui_state_coverage_step (s);
-    const char *label = step == 1 ? "Center" : step == 2 ? "Edges (1/2)" : "Outer edges";
-    if (s->phase == GUI_PHASE_ENROLL_COMPLETE)
-      label = gui_state_lit_zones (s) == 5 ? "Full fingerprint ready" : "Enrollment limit reached";
-    g_snprintf (progress, sizeof progress, "%u%% covered  ·  %s", pct, label);
+    fraction = gui_state_progress_fraction (s);
+    g_strlcpy (progress, s->phase == GUI_PHASE_ENROLL_COMPLETE ? "Complete" :
+               s->sector_fill[0] < .99 ? "Scanning finger center" : "Scanning fingerprint edges", sizeof progress);
   } else {
-    fraction = CLAMP ((double) s->accepted_stages / MAX (1u, s->target_stages), 0., 1.);
-    g_snprintf (progress, sizeof progress, "%u / %u scans accepted   %.0f%%", s->accepted_stages, s->target_stages, fraction * 100);
+    fraction = gui_state_progress_fraction (s);
+    g_strlcpy (progress, s->phase == GUI_PHASE_ENROLL_COMPLETE ? "Complete" : "Scanning fingerprint", sizeof progress);
   }
   text (cr, 44, 372, 552, progress, 12, TRUE, 0xe2e8f0);
-  g_snprintf (progress, sizeof progress, "%u / 5 full areas", gui_state_lit_zones (s));
-  text (cr, 44, 403, 285, progress, 12, FALSE, 0xcbd5e1);
-  if (s->retry_count > 0) {
-    char badge[40];
-    g_snprintf (badge, sizeof badge, "Retry #%u", s->retry_count);
+  if (s->retry_active) {
+    const char *badge = "Retry";
     rounded (cr, 334, 398, 110, 25, 12);
     color (cr, 0xfbbf24, 1);
     cairo_fill (cr);

@@ -38,15 +38,15 @@ check_progress (void)
   g_assert_cmpuint (s.target_stages, ==, 0);
   g_assert_cmpint (s.next_guidance, >=, GUI_GUIDANCE_UP);
   g_assert_cmpint (s.next_guidance, <=, GUI_GUIDANCE_UP_LEFT);
-  for (guint i = 1; i < 9; i++)
+  for (guint i = 1; i < 9; i += 2)
     g_assert_cmpfloat (s.sector_fill[s.next_guidance], <=, s.sector_fill[i]);
   g_assert_true (s.has_last_pose);
   g_assert_cmpfloat (s.last_x, ==, 0);
   g_assert_cmpfloat (s.last_y, ==, 0);
   g_assert_cmpfloat (s.last_angle_deg, ==, 0);
   g_assert_cmpint (s.finger_prompt, ==, GUI_FINGER_LIFT);
-  g_assert_cmpstr (s.headline, ==, "Tilt or shift a bit further onto the highlighted edge");
-  g_assert_cmpstr (s.detail, ==, "Lift between taps; capture the wider edge with a comfortable tilt");
+  g_assert_cmpstr (s.headline, ==, "Now try another angle");
+  g_assert_cmpstr (s.detail, ==, "Move or tilt toward the highlighted gray edge until it lights up");
   g_assert_cmpint (s.feedback_us, >, 0);
   gsize len;
   const guchar *pixels = fp_image_get_data (fp_print_get_image (print), &len);
@@ -79,11 +79,11 @@ check_progress (void)
   gui_state_apply_progress_print (&s, 2, NULL);
   g_assert_cmpuint (s.accepted_stages, ==, 2);
   g_assert_cmpstr (gui_guidance_label ((GuiGuidance) -1), ==, "Center");
-  gui_demo_state (&s, "left-index", 12);
+  gui_demo_state (&s, "left-index", 17);
   g_assert_cmpint (s.phase, ==, GUI_PHASE_ENROLL_COMPLETE);
   g_assert_cmpint (s.next_guidance, ==, GUI_GUIDANCE_COMPLETE);
-  g_assert_cmpstr (s.headline, ==, "All set! Full fingerprint covered");
-  g_assert_cmpstr (s.detail, ==, "Click Test Verify below to try unlocking");
+  g_assert_cmpstr (s.headline, ==, "All set!");
+  g_assert_cmpstr (s.detail, ==, "Your full fingerprint is ready. Click Test Verify below to test.");
 }
 
 static void
@@ -94,21 +94,38 @@ check_coverage (void)
   g_assert_true (gui_state_coverage_driven (&s));
   g_assert_cmpuint (s.target_stages, ==, 0);
   g_assert_cmpuint (gui_state_coverage_percent (&s), ==, 0);
-  static const guint expected[] = {8, 17, 25, 33, 42, 50, 58, 67, 75, 83, 92, 100};
-  static const guint cues[] = {0, 0, 0, 3, 7, 1, 5, 3, 7, 1, 5, 9};
+  gui_state_apply_finger_status (&s, FP_FINGER_STATUS_NEEDED);
+  g_assert_cmpstr (s.headline, ==, "Touch the fingerprint sensor");
+  g_assert_cmpstr (s.detail, ==, "Keep pressing the center of your finger until the inner ridges glow");
+  g_autoptr(FpPrint) first = gui_demo_progress (1);
+  gui_state_apply_progress_print (&s, 6, first);
+  g_assert_cmpfloat (gui_state_progress_fraction (&s), <, .06);
+  s.progress_us = g_get_monotonic_time () - 175000;
+  g_assert_cmpfloat_with_epsilon (gui_state_progress_fraction (&s), .03, .002);
+  s.progress_us = g_get_monotonic_time () - 350000;
+  g_assert_cmpfloat_with_epsilon (gui_state_progress_fraction (&s), .06, .00001);
+  static const guint expected[] = {6, 12, 18, 24, 29, 35, 41, 47, 53, 59, 65, 71, 76, 82, 88, 94, 100};
+  static const guint cues[] = {0, 0, 0, 0, 3, 7, 1, 5, 3, 7, 1, 5, 3, 7, 1, 5, 9};
   guint previous = 0;
-  for (guint stage = 1; stage <= 12; stage++) {
+  for (guint stage = 1; stage <= 17; stage++) {
     gui_demo_state (&s, NULL, stage);
     guint pct = gui_state_coverage_percent (&s);
     g_assert_cmpuint (pct, >, previous);
     g_assert_cmpuint (pct, ==, expected[stage - 1]);
     g_assert_cmpuint (s.next_guidance, ==, cues[stage - 1]);
-    g_assert_cmpuint (gui_state_coverage_step (&s), ==, stage < 4 ? 1 : stage < 8 ? 2 : 3);
+    g_assert_cmpuint (gui_state_coverage_step (&s), ==, stage < 5 ? 1 : 2);
+    if (stage < 5) {
+      g_assert_cmpstr (s.headline, ==, "Lift and rest your finger");
+      g_assert_cmpstr (s.detail, ==, "Keep pressing the center of your finger until the inner ridges glow");
+    } else if (stage == 5) {
+      g_assert_cmpstr (s.headline, ==, "Now try another angle");
+      g_assert_cmpstr (s.detail, ==, "Shift or tilt your finger further to capture the edges");
+    }
     previous = pct;
   }
   g_assert_cmpuint (previous, ==, 100);
   g_assert_cmpuint (gui_state_lit_zones (&s), ==, 5);
-  g_assert_cmpuint (s.accepted_stages, ==, 12);
+  g_assert_cmpuint (s.accepted_stages, ==, 17);
   /* Derived diagonals carry no independent progress or full-region credit. */
   s.phase = GUI_PHASE_ENROLLING;
   s.sector_fill[2] = s.sector_fill[4] = s.sector_fill[6] = s.sector_fill[8] = 0;
@@ -116,8 +133,8 @@ check_coverage (void)
   g_assert_cmpuint (gui_state_lit_zones (&s), ==, 5);
   s.sector_fill[3] = .5;
   g_assert_cmpuint (gui_state_lit_zones (&s), ==, 4);
-  g_assert_cmpuint (gui_state_coverage_percent (&s), ==, 92);
-  s.accepted_stages = 20;
+  g_assert_cmpuint (gui_state_coverage_percent (&s), ==, 91);
+  s.accepted_stages = 24;
   gui_state_enroll_complete (&s);
   g_assert_cmpuint (gui_state_coverage_percent (&s), ==, 100);
   g_assert_cmpuint (gui_state_lit_zones (&s), ==, 4); /* cap never invents lit areas */
@@ -137,6 +154,7 @@ check_retry (void)
     g_assert_cmpint (s.next_guidance, ==, (GuiGuidance) i);
     g_assert_cmpstr (s.detail, ==, "Move a little");
     g_assert_true (s.retry_active);
+    g_assert_cmpint (s.finger_prompt, ==, GUI_FINGER_PLACE);
     g_assert_cmpuint (s.retry_count, ==, i + 1);
   }
   const char *bad[] = {NULL, "", "Press steadily", "Try [guidance=unknown]", "Try [guidance=up", "Try [guidance=up] extra", "[guidance=]", "\xff"};
