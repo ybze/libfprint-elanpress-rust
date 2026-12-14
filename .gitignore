@@ -8,3 +8,6 @@ __pycache__/
 /target/
 /result
 /result-*
+/packaging/arch/src/
+/packaging/arch/pkg/
+/packaging/arch/*.pkg.tar.*
