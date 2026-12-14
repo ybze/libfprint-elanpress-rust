@@ -82,9 +82,9 @@ def pixels(b):
     return result
 
 for suffix, required in (
-    ('', ('0067C0', 'CBD5E1', '111827')),
-    ('-outer', ('0067C0', 'CBD5E1', '111827')),
-    ('-retry', ('0067C0', 'D97706', 'B45309')),
+    ('', ('16A34A', '0067C0', 'CBD5E1', '111827')),
+    ('-outer', ('16A34A', '0067C0', 'CBD5E1', '111827')),
+    ('-retry', ('16A34A', 'D97706', 'B45309')),
     ('-complete', ('16A34A', '15803D')),
 ):
     p = Path(f'target/gui/demo{suffix}-preview.png')

@@ -176,7 +176,7 @@ finger (cairo_t *cr, const GuiState *s, double pulse)
             oval (cr, 26 * scale, 36 * scale);
             cairo_clip (cr);
           }
-          ridges (cr, 0x0067c0);
+          ridges (cr, 0x16a34a);
         }
         cairo_restore (cr);
       }
@@ -189,7 +189,7 @@ finger (cairo_t *cr, const GuiState *s, double pulse)
   double t = s->progress_us ? (g_get_monotonic_time () - s->progress_us) / 1000000. : 1;
   if (enrolling && !s->retry_active && t >= 0 && t < .28) {
     oval (cr, 78 + 12 * t / .28, 106 + 12 * t / .28);
-    color (cr, 0x0067c0, .28 * (1 - t / .28));
+    color (cr, 0x16a34a, .28 * (1 - t / .28));
     cairo_set_line_width (cr, 1.5);
     cairo_stroke (cr);
   }
