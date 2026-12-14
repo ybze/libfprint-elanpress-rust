@@ -1,0 +1,100 @@
+# Maintainer: elanpress local development project
+# SPDX-License-Identifier: LGPL-2.1-or-later
+pkgname=libfprint-elanpress-rust
+pkgver=1.94.10.r1
+pkgrel=1
+pkgdesc='Elanpress Rust libfprint driver and guided enrollment/FP3 bridge (local build)'
+arch=('x86_64')
+url='https://github.com/filip-rs/libfprint'
+license=('LGPL-2.1-or-later')
+depends=('cairo' 'glib2' 'glibc' 'gtk4' 'libgcc' 'libgudev' 'libgusb' 'openssl' 'pixman')
+makedepends=('cargo' 'gcc' 'git' 'glib2-devel' 'meson' 'ninja' 'pkgconf')
+optdepends=('fprintd: D-Bus service and PAM module for hyprlock/sudo/polkit')
+# makepkg derives libfprint-2.so=2-64 from the packaged ELF SONAME/class.
+provides=('libfprint=1.94.100' 'libfprint-2.so')
+conflicts=('libfprint')
+_commit=157f5d68a5a9abe610a0841165fcd814ba4c3b3d
+_arch_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+_repo=$(realpath -e -- "${ELANPRESS_REPO_ROOT:-$_arch_dir/../..}")
+source=()
+sha256sums=()
+# Never fall back to the network on an unexpected local checkout.
+if [[ -e $_repo/work/elanpress ]]; then
+    _upstream=$_repo/work/elanpress
+else
+    source=("libfprint-pinned::git+https://github.com/filip-rs/libfprint.git#commit=$_commit")
+    sha256sums=('SKIP') # Git object identity is checked again in build().
+    _upstream=''
+fi
+
+build() {
+    local upstream=${_upstream:-$srcdir/libfprint-pinned}
+    [[ $(git -C "$upstream" rev-parse HEAD) == "$_commit" ]] || {
+        printf 'Unexpected libfprint HEAD; require %s\n' "$_commit" >&2; return 1;
+    }
+    # Snapshot only source directories, never private/, work/, or target/.
+    # Existing upstream edits are irrelevant: archive the exact pinned object.
+    rm -rf -- "$srcdir/workspace" "$srcdir/libfprint-src" "$srcdir/build"
+    mkdir -p -- "$srcdir/workspace" "$srcdir/libfprint-src"
+    cp -a -- "$_repo/Cargo.toml" "$_repo/Cargo.lock" "$_repo/crates" "$_repo/driver" "$_repo/tools" "$srcdir/workspace/"
+    export CARGO_TARGET_DIR=$srcdir/workspace/target
+    cd "$srcdir/workspace"
+    cargo build --workspace --release --offline --locked
+    git -C "$upstream" archive --format=tar "$_commit" | tar -xf - -C "$srcdir/libfprint-src"
+    cp -- driver/elanpress/*.[ch] "$srcdir/libfprint-src/libfprint/drivers/"
+    # The archive is nested inside this project: prevent git apply from finding
+    # the parent .git and silently skipping paths outside its current prefix.
+    patch --batch --forward -p1 -d "$srcdir/libfprint-src" < driver/elanpress/meson-integration.patch
+    # Known upstream diagnostics only: explicit hwdb, intentionally disabled
+    # hardware tests, and an unused NBIS counter (no behavior/threshold change).
+    patch --batch --forward -p1 -d "$srcdir/libfprint-src" < "$_arch_dir/staging-build.patch"
+    meson setup "$srcdir/build" "$srcdir/libfprint-src" \
+        --prefix=/usr --libdir=lib --buildtype=release \
+        -Ddrivers=elanpress -Delanpress_core_root="$srcdir/workspace" \
+        -Ddoc=false -Dintrospection=false -Dinstalled-tests=false \
+        -Dudev_rules=disabled -Dudev_hwdb=enabled \
+        -Dudev_hwdb_dir=/usr/lib/udev/hwdb.d
+    meson compile -C "$srcdir/build"
+    _build_gui
+}
+
+_build_gui() {
+    local gui=$srcdir/workspace/tools/elanpress-enroll-gui
+    local -a common ui logic external_rpath=()
+    read -r -a common <<< "${CFLAGS:--O2}"
+    common+=(-std=c11 -Wall -Wextra -Werror -DELANPRESS_INSTALLED_BUILD=1
+        -I"$gui" -I"$srcdir/libfprint-src/libfprint" -I"$srcdir/build/libfprint"
+        -I"$srcdir/workspace/driver/elanpress" -I"$srcdir/workspace/crates/elanpress-core/include"
+        -I"$srcdir/libfprint-src/libfprint/nbis/include"
+        -I"$srcdir/libfprint-src/libfprint/nbis/libfprint-include")
+    read -r -a ui <<< "$(pkg-config --cflags --libs gtk4 cairo pangocairo glib-2.0 gio-2.0 gusb)"
+    read -r -a logic <<< "$(pkg-config --cflags --libs glib-2.0 gio-2.0 gusb)"
+    # Nix's compiler wrapper otherwise injects a build-directory rpath. Retain
+    # only immutable external Nix dependencies for the isolated staging test.
+    # On Arch this array stays empty: the GUI uses the normal system loader.
+    local flag
+    for flag in "${ui[@]}"; do
+        [[ $flag != -L/nix/store/* ]] || external_rpath+=("-Wl,-rpath,${flag#-L}")
+    done
+    local -a link=(-L"$srcdir/build/libfprint" -lfprint-2 "${external_rpath[@]}") ldflags
+    read -r -a ldflags <<< "${LDFLAGS:-}"
+    NIX_LDFLAGS= NIX_DONT_SET_RPATH=1 cc "${common[@]}" "$gui/main.c" "$gui/gui_render.c" \
+        "$gui/gui_state.c" "$gui/storage_helper.c" "$gui/demo.c" \
+        "${link[@]}" "${ui[@]}" "${ldflags[@]}" -lm -o "$srcdir/elanpress-enroll-gui"
+    NIX_LDFLAGS= NIX_DONT_SET_RPATH=1 cc "${common[@]}" "$gui/validate_fp3.c" "$gui/storage_helper.c" \
+        "${link[@]}" "${logic[@]}" "${ldflags[@]}" -o "$srcdir/elanpress-fp3-validate"
+}
+
+check() {
+    cd "$srcdir/workspace"
+    CARGO_TARGET_DIR="$srcdir/workspace/target" cargo test --workspace --offline --locked
+    meson test -C "$srcdir/build" --suite unit-tests --print-errorlogs
+}
+
+package() {
+    meson install -C "$srcdir/build" --destdir "$pkgdir"
+    install -Dm755 "$srcdir/elanpress-enroll-gui" "$pkgdir/usr/bin/elanpress-enroll-gui"
+    install -Dm755 "$srcdir/elanpress-fp3-validate" "$pkgdir/usr/bin/elanpress-fp3-validate"
+    install -Dm755 "$_arch_dir/elanpress-fprintd-import" "$pkgdir/usr/bin/elanpress-fprintd-import"
+    install -Dm644 "$srcdir/libfprint-src/COPYING" "$pkgdir/usr/share/licenses/$pkgname/COPYING"
+}

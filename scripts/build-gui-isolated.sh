@@ -103,4 +103,4 @@ resolved=$(awk '/libfprint-2.so/ {print $3}' target/gui/ldd.txt)
 [[ $(readlink -f -- "$resolved") == $(readlink -f -- "$libdir/libfprint-2.so") ]] || {
     echo "ERROR: libfprint is not the isolated M3-2 library: $resolved" >&2; exit 1;
 }
-echo "PASS: strict GTK4 build, 6 tests plain + ASan/UBSan/leaks, isolated linkage: $resolved"
+echo "PASS: strict GTK4 build, 7 tests plain + ASan/UBSan/leaks, isolated linkage: $resolved"

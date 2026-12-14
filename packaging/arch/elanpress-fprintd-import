@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Offline by default with a custom state directory; only the exact production
+# state path permits service control. No device access or biometric logging.
+set -euo pipefail
+export LC_ALL=C
+umask 077
+fail() { printf 'elanpress-fprintd-import: %s\n' "$*" >&2; exit 1; }
+usage() {
+    echo 'Usage: elanpress-fprintd-import --user USER --finger FINGER --fp3 FILE [--state-dir DIR] [--dry-run]'
+}
+user= finger= fp3= state=/var/lib/fprint dry=0
+seen=' '
+while (($#)); do
+    option=$1; shift
+    [[ $seen != *" $option "* ]] || fail "Duplicate option: $option"
+    seen+="$option "
+    case $option in
+        --user|--finger|--fp3|--state-dir)
+            (($#)) && [[ -n $1 && $1 != --* ]] || fail "Missing value for $option"
+            case $option in
+                --user) user=$1;; --finger) finger=$1;; --fp3) fp3=$1;; --state-dir) state=$1;;
+            esac
+            shift;;
+        --dry-run) dry=1;;
+        --help) usage; exit 0;;
+        *) usage >&2; fail "Unknown option: $option";;
+    esac
+done
+[[ $user =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || fail 'Invalid POSIX username (lowercase, max 32 characters)'
+case $finger in
+    left-thumb) hex=1;; left-index) hex=2;; left-middle) hex=3;; left-ring) hex=4;; left-little) hex=5;;
+    right-thumb) hex=6;; right-index) hex=7;; right-middle) hex=8;; right-ring) hex=9;; right-little) hex=a;;
+    *) fail 'Invalid finger name';;
+esac
+# Refuse traversal before canonicalization; never resolve a symlink with realpath.
+absolute() {
+    local p=$1 component
+    [[ -n $p && $p != *$'\n'* && $p != *$'\r'* ]] || fail 'Invalid path'
+    [[ $p == /* ]] || p=$PWD/$p
+    [[ $p != */ && $p != *//* ]] || fail 'Empty path component'
+    local -a components
+    IFS=/ read -r -a components <<< "${p#/}"
+    for component in "${components[@]}"; do
+        [[ -n $component && $component != . && $component != .. ]] || fail 'Path traversal/dot components forbidden'
+    done
+    printf '%s\n' "$p"
+}
+state=$(absolute "$state")
+fp3=$(absolute "$fp3")
+production=0
+[[ $state != /var/lib/fprint ]] || production=1
+if ((production)); then
+    getent passwd "$user" >/dev/null || fail 'User does not exist'
+    ((dry || EUID == 0)) || fail 'Production import requires root'
+elif ((EUID == 0)); then
+    fail 'Custom state directories are for unprivileged offline use only'
+fi
+# Check every existing component, including ancestors, without following links.
+# Writable ancestors must be root-owned sticky directories (e.g. /tmp). The
+# destination subtree must be owned by this UID. No concurrent same-UID writers.
+check_components() {
+    local path=$1 current= component owner mode
+    local -a components
+    IFS=/ read -r -a components <<< "${path#/}"
+    for component in "${components[@]}"; do
+        current+=/$component
+        [[ ! -L $current ]] || fail "Symlink forbidden: $current"
+        [[ -e $current ]] || continue
+        owner=$(stat -c %u -- "$current")
+        mode=$(stat -c %a -- "$current")
+        [[ $owner == 0 || $owner == "$EUID" ]] || fail "Untrusted path owner: $current"
+        if [[ -d $current ]] && (( (8#$mode & 0022) != 0 )); then
+            [[ $owner == 0 ]] && (( (8#$mode & 01000) != 0 )) || fail "Writable ancestor: $current"
+        fi
+    done
+}
+# Input may be owned by the enrolling user when the importer runs as root.
+# Only destination ancestors need the ownership restriction above.
+check_input() {
+    local current= component
+    local -a components
+    IFS=/ read -r -a components <<< "${fp3#/}"
+    for component in "${components[@]}"; do
+        current+=/$component
+        [[ ! -L $current ]] || fail "Symlink input forbidden: $current"
+    done
+    [[ -f $fp3 && ! -L $fp3 ]] || fail 'FP3 input must be a regular non-symlink file'
+    [[ $(stat -c %h -- "$fp3") == 1 ]] || fail 'Hard-linked input forbidden'
+    local size
+    size=$(stat -c %s -- "$fp3")
+    ((size >= 64 && size <= 4194304)) || fail 'FP3 input must be 64 bytes–4 MiB'
+    [[ $(head -c 3 -- "$fp3") == FP3 ]] || fail 'Missing exact FP3 magic'
+}
+validate() {
+    local file=$1 validator
+    if validator=$(command -v elanpress-fp3-validate); then
+        "$validator" "$file" "$hex" || fail 'libfprint rejected FP3 metadata or serialization'
+    elif validator=$(command -v elanpress-enroll-gui); then
+        "$validator" --validate-fp3 "$file" --finger "$finger" || fail 'GUI could not validate FP3 (install the read-only validator for root imports)'
+    fi
+}
+check_input
+validate "$fp3"
+check_components "$state/$user/elanpress/0/$hex"
+destination=$state/$user/elanpress/0/$hex
+if ((dry)); then
+    printf 'dry_run=1 driver=elanpress device_id=0 finger_hex=%s username=%s path=%s\n' "$hex" "$user" "$destination"
+    exit 0
+fi
+# Create only beneath the explicitly selected state path. Never chmod ancestors.
+mkdir -p -m 0700 -- "$state"
+check_components "$state"
+[[ $(stat -c %u -- "$state") == "$EUID" ]] || fail 'State directory must be owned by importer'
+chmod 0700 -- "$state"
+lock=$state/.elanpress-import.lock
+mkdir -m 0700 -- "$lock" 2>/dev/null || fail 'Import locked; another writer or stale lock exists'
+tmp=
+cleanup() { [[ -z $tmp ]] || rm -f -- "$tmp"; rmdir -- "$lock"; }
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+parent=$state
+for component in "$user" elanpress 0; do
+    parent+=/$component
+    check_components "$parent"
+    mkdir -m 0700 -- "$parent" 2>/dev/null || [[ -d $parent ]] || fail 'Cannot create destination directory'
+    [[ $(stat -c %u -- "$parent") == "$EUID" ]] || fail 'Destination must be owned by importer'
+    chmod 0700 -- "$parent"
+    (( ! production )) || chown 0:0 -- "$parent"
+done
+if [[ -e $destination || -L $destination ]]; then
+    [[ -f $destination && ! -L $destination && $(stat -c %h -- "$destination") == 1 &&
+       $(stat -c %u -- "$destination") == "$EUID" ]] || fail 'Unsafe existing print'
+fi
+tmp=$(mktemp -- "$parent/.elanpress-XXXXXXXX")
+# A bounded private snapshot is revalidated, preventing source replacement from
+# bypassing libfprint validation. cp is intentionally not used (mode/link policy).
+head -c 4194305 -- "$fp3" > "$tmp"
+chmod 0600 -- "$tmp"
+size=$(stat -c %s -- "$tmp")
+((size >= 64 && size <= 4194304)) || fail 'FP3 changed size during import'
+[[ $(head -c 3 -- "$tmp") == FP3 ]] || fail 'FP3 changed during import'
+validate "$tmp"
+if ((production)); then
+    chown 0:0 -- "$state" "$tmp"
+    if systemctl is-active --quiet fprintd.service; then
+        systemctl stop fprintd.service || fail 'Cannot stop fprintd'
+    fi
+fi
+check_components "$destination"
+sync -f -- "$tmp"
+mv -fT -- "$tmp" "$destination"
+tmp=
+sync -f -- "$parent"
+printf 'driver=elanpress device_id=0 finger_hex=%s username=%s bytes=%s path=%s\n' "$hex" "$user" "$size" "$destination"

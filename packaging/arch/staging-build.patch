@@ -1,0 +1,40 @@
+diff --git a/meson.build b/meson.build
+--- a/meson.build
++++ b/meson.build
+@@ -327,6 +327,6 @@
+         endif
+     else
+         if udev_versioned_dep.found()
+-            warning('udev hwdb will be installed by both systemd and libfprint')
++            message('Explicit local hwdb requested alongside systemd hwdb')
+         endif
+     endif
+diff --git a/tests/meson.build b/tests/meson.build
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -230,7 +230,7 @@
+         )
+     endif
+ else
+-    warning('Skipping all driver tests as introspection bindings are missing')
++    message('Driver hardware tests disabled without introspection; unit tests remain enabled')
+     test('virtual-image',
+         sh,
+         args: ['-c', 'exit 77']
+diff --git a/libfprint/nbis/mindtct/remove.c b/libfprint/nbis/mindtct/remove.c
+--- a/libfprint/nbis/mindtct/remove.c
++++ b/libfprint/nbis/mindtct/remove.c
+@@ -1374,5 +1374,4 @@
+     int i, j, ret, *to_remove;
+     int *left, *left_up, *left_down;
+     int *right, *right_up, *right_down;
+-    int removed = 0;
+     int left_min, right_max;
+@@ -1473,7 +1472,6 @@
+     for (i = minutiae->num - 1; i >= 0; i--) {
+         /* If the current minutia index is flagged for removal ... */
+         if (to_remove[i]){
+-            removed ++;
+             /* Remove the minutia from the minutiae list. */
+             if((ret = remove_minutia(i, minutiae))){
+                 free(to_remove);

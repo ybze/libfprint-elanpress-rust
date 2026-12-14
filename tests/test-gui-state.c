@@ -389,6 +389,96 @@ check_storage (void)
   g_assert_cmpint (rmdir (dir), ==, 0);
 }
 
+/* Store arbitrary metadata under the expected key to exercise strict export. */
+static void
+export_fixture (const char *path, const char *driver, const char *device, FpFinger metadata, FpFinger key_finger)
+{
+  guint8 payload[128] = {1, 2, 3}; /* synthetic only */
+  g_autoptr(FpPrint) print = g_object_ref_sink (g_object_new (FP_TYPE_PRINT,
+      "driver", driver, "device-id", device, "fpi-type", FPI_PRINT_RAW,
+      "fpi-data", g_variant_new_fixed_array (G_VARIANT_TYPE_BYTE, payload, sizeof payload, 1), NULL));
+  fp_print_set_finger (print, metadata);
+  fp_print_set_username (print, "synthetic");
+  g_autofree guint8 *bytes = NULL;
+  gsize size;
+  g_autoptr(GError) error = NULL;
+  g_assert_true (fp_print_serialize (print, &bytes, &size, &error));
+  g_assert_no_error (error);
+  g_autofree char *key = g_strdup_printf ("elanpress/0/%x", key_finger);
+  g_autoptr(GVariantDict) dict = g_variant_dict_new (NULL);
+  g_variant_dict_insert_value (dict, key, g_variant_new_fixed_array (G_VARIANT_TYPE_BYTE, bytes, size, 1));
+  g_autoptr(GVariant) value = g_variant_ref_sink (g_variant_dict_end (dict));
+  g_assert_true (g_file_set_contents (path, g_variant_get_data (value), g_variant_get_size (value), &error));
+  g_assert_no_error (error);
+  g_assert_cmpint (chmod (path, 0600), ==, 0);
+}
+
+static void
+check_export (void)
+{
+  g_autofree char *dir = g_mkdtemp (g_strdup ("private/gui-export-XXXXXX"));
+  g_assert_nonnull (dir);
+  g_autofree char *path = g_build_filename (dir, "prints.variant", NULL);
+  g_autofree char *output = g_build_filename (dir, "export.fp3", NULL);
+  g_autoptr(GError) error = NULL;
+  for (FpFinger finger = FP_FINGER_RIGHT_MIDDLE; finger <= FP_FINGER_RIGHT_LITTLE; finger += 2) {
+    export_fixture (path, "elanpress", "0", finger, finger);
+    gsize bytes_written = 0, size = 0;
+    g_autofree char *username = NULL, *bytes = NULL;
+    g_assert_true (gui_storage_export_fp3 (path, finger, output, &bytes_written, &username, &error));
+    g_assert_no_error (error);
+    g_assert_cmpstr (username, ==, "synthetic");
+    g_assert_true (g_file_get_contents (output, &bytes, &size, &error));
+    g_assert_cmpuint (bytes_written, ==, size);
+    g_assert_cmpmem (bytes, 3, "FP3", 3);
+    g_autoptr(FpPrint) restored = gui_fp3_validate ((guint8 *) bytes, size, finger, &error);
+    g_assert_no_error (error);
+    g_assert_nonnull (restored);
+    bytes[0] = 'X';
+    g_assert_null (gui_fp3_validate ((guint8 *) bytes, size, finger, &error));
+    g_assert_nonnull (error);
+    g_clear_error (&error);
+    struct stat st;
+    g_assert_cmpint (stat (output, &st), ==, 0);
+    g_assert_cmpuint (st.st_mode & 0777, ==, 0600);
+    const char *name = finger == FP_FINGER_RIGHT_MIDDLE ? "right-middle" : "right-little";
+    char *argv[] = {"target/gui/elanpress-enroll-gui", "--storage", path, "--finger", (char *) name,
+                    "--export-fp3", output, NULL};
+    g_autofree char *summary = NULL;
+    int status;
+    g_assert_true (g_spawn_sync (NULL, argv, NULL, 0, NULL, NULL, &summary, NULL, &status, &error));
+    g_assert_true (g_spawn_check_wait_status (status, &error));
+    g_assert_no_error (error);
+    g_autofree char *expected = g_strdup_printf ("driver=elanpress device_id=0 finger_hex=%s username=synthetic bytes=%zu path=%s\n",
+                                               finger == FP_FINGER_RIGHT_MIDDLE ? "8" : "a", size, output);
+    g_assert_cmpstr (summary, ==, expected);
+    g_assert_cmpint (unlink (output), ==, 0);
+  }
+  g_assert_false (gui_storage_export_fp3 (path, FP_FINGER_LEFT_INDEX, output, NULL, NULL, &error));
+  g_assert_nonnull (error);
+  g_clear_error (&error);
+  const char *drivers[] = {"wrong", "elanpress", "elanpress"};
+  const char *devices[] = {"0", "wrong", "0"};
+  for (guint i = 0; i < 3; i++) {
+    export_fixture (path, drivers[i], devices[i], i == 2 ? FP_FINGER_LEFT_THUMB : FP_FINGER_RIGHT_MIDDLE, FP_FINGER_RIGHT_MIDDLE);
+    g_assert_false (gui_storage_export_fp3 (path, FP_FINGER_RIGHT_MIDDLE, output, NULL, NULL, &error));
+    g_assert_nonnull (error);
+    g_clear_error (&error);
+  }
+  export_fixture (path, "elanpress", "0", FP_FINGER_RIGHT_MIDDLE, FP_FINGER_RIGHT_MIDDLE);
+  g_assert_cmpint (symlink ("prints.variant", output), ==, 0);
+  g_assert_false (gui_storage_export_fp3 (path, FP_FINGER_RIGHT_MIDDLE, output, NULL, NULL, &error));
+  g_assert_nonnull (error);
+  g_clear_error (&error);
+  g_assert_cmpint (unlink (output), ==, 0);
+  g_assert_true (g_file_set_contents (path, "corrupted dictionary", -1, &error));
+  g_assert_false (gui_storage_export_fp3 (path, FP_FINGER_RIGHT_MIDDLE, output, NULL, NULL, &error));
+  g_assert_nonnull (error);
+  g_clear_error (&error);
+  g_assert_cmpint (unlink (path), ==, 0);
+  g_assert_cmpint (rmdir (dir), ==, 0);
+}
+
 static void
 check_png (void)
 {
@@ -428,5 +518,6 @@ main (int argc, char **argv)
   g_test_add_func ("/gui/finger-status", check_finger);
   g_test_add_func ("/gui/storage", check_storage);
   g_test_add_func ("/gui/headless-png", check_png);
+  g_test_add_func ("/gui/export-fp3", check_export);
   return g_test_run ();
 }

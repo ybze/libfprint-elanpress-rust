@@ -439,11 +439,14 @@ int
 main (int argc, char **argv)
 {
   g_autofree char *finger_name = NULL, *storage = NULL, *demo_png = NULL, *demo_outer_png = NULL, *demo_retry_png = NULL, *demo_complete_png = NULL;
+  g_autofree char *export_fp3 = NULL, *validate_fp3 = NULL;
   gboolean verify = FALSE, demo_window = FALSE;
   g_autoptr(GError) error = NULL;
   GOptionEntry options[] = {
     {"finger", 0, 0, G_OPTION_ARG_STRING, &finger_name, "Finger: left/right-thumb/index/middle/ring/little (default right-middle)", "NAME"},
-    {"storage", 0, 0, G_OPTION_ARG_FILENAME, &storage, "Private variant dictionary (default private/gui-enroll/test-storage.variant)", "PATH"},
+    {"storage", 0, 0, G_OPTION_ARG_FILENAME, &storage, "Variant dictionary (private/ in repo; installed: XDG application data)", "PATH"},
+    {"export-fp3", 0, 0, G_OPTION_ARG_FILENAME, &export_fp3, "Export validated fprintd FP3 bytes; no display or USB", "OUTPUT_PATH"},
+    {"validate-fp3", 0, 0, G_OPTION_ARG_FILENAME, &validate_fp3, "Validate FP3 metadata; no display or USB", "FILE"},
     {"verify", 0, 0, G_OPTION_ARG_NONE, &verify, "Test a saved print without system authentication", NULL},
     {"demo-render", 0, 0, G_OPTION_ARG_FILENAME, &demo_png, "Render synthetic coverage PNG without GTK display or USB", "PNG_PATH"},
     {"demo-render-outer", 0, 0, G_OPTION_ARG_FILENAME, &demo_outer_png, "Render synthetic outer-edge PNG without GTK display or USB", "PNG_PATH"},
@@ -458,9 +461,9 @@ main (int argc, char **argv)
     g_printerr ("%s\n", error->message);
     return 2;
   }
-  if (argc != 1 || ((!!demo_png + !!demo_outer_png + !!demo_retry_png + !!demo_complete_png + !!demo_window) > 1) ||
-      (verify && (demo_png || demo_outer_png || demo_retry_png || demo_complete_png || demo_window))) {
-    g_printerr ("Choose enrollment, --verify, --demo-render[-outer|-retry|-complete] PNG, or --demo-window. See --help.\n");
+  if (argc != 1 ||
+      ((!!verify + !!export_fp3 + !!validate_fp3 + !!demo_png + !!demo_outer_png + !!demo_retry_png + !!demo_complete_png + !!demo_window) > 1)) {
+    g_printerr ("Choose enrollment, --verify, --export-fp3 OUTPUT, --validate-fp3 FILE, or one --demo-* mode. See --help.\n");
     return 2;
   }
   if (geteuid () == 0) {
@@ -471,7 +474,7 @@ main (int argc, char **argv)
   if (!finger_name)
     finger_name = g_strdup ("right-middle");
   if (!storage)
-    storage = g_strdup ("private/gui-enroll/test-storage.variant");
+    storage = gui_storage_default_path ();
   static const char *const fingers[] = {
     "left-thumb", "left-index", "left-middle", "left-ring", "left-little",
     "right-thumb", "right-index", "right-middle", "right-ring", "right-little"
@@ -483,6 +486,24 @@ main (int argc, char **argv)
   if (finger == FP_FINGER_UNKNOWN) {
     g_printerr ("Unknown finger name; see --help.\n");
     return 2;
+  }
+  if (export_fp3) {
+    gsize bytes = 0;
+    g_autofree char *username = NULL;
+    if (!gui_storage_export_fp3 (storage, finger, export_fp3, &bytes, &username, &error)) {
+      g_printerr ("Export failed: %s\n", error->message);
+      return 1;
+    }
+    g_print ("driver=elanpress device_id=0 finger_hex=%x username=%s bytes=%" G_GSIZE_FORMAT " path=%s\n",
+             finger, username, bytes, export_fp3);
+    return 0;
+  }
+  if (validate_fp3) {
+    if (!gui_fp3_validate_file (validate_fp3, finger, &error)) {
+      g_printerr ("Invalid FP3: %s\n", error->message);
+      return 1;
+    }
+    return 0;
   }
   App a = {.storage = storage, .finger_name = finger_name, .finger = finger,
            .demo = demo_window, .verify_first = verify};
