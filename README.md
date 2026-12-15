@@ -2,7 +2,7 @@
 
 Press-to-unlock fingerprint engine, `libfprint` driver, and Windows Hello-style guided enrollment UI for the **ELAN `04f3:0c4d`** (`150×52`, FW `0x0187`) narrow capacitive fingerprint sensor on Linux.
 
-Built to replace swipe-only workarounds and fix genuine-finger false rejects on `150×52` press sensors, while remaining 100% compatible with standard `libfprint` / `fprintd` / PAM (`sudo`, `hyprlock`, `polkit`, KeePassXC 2.8+).
+The guided GUI uses the **`fprintd-elanpress`** extension for live coverage and placement hints. Other clients use the standard `fprintd` D-Bus API.
 
 <p align="center">
   <img src="docs/assets/enroll-center.png" width="31%" alt="Phase 1: Center enrollment" />
@@ -40,14 +40,13 @@ This project keeps `elanpress`'s proven no-pre-scan USB transport as the hardwar
   - Quantized `i8` normalized ridge field + 1-bit contact mask (~8.8 KB/patch; ~150 KB for 17 patches), stored inside standard `libfprint` `"FP3"` `FpPrint` payloads.
 - **Standard `libfprint` C ABI + Windows Hello-style GTK4 UI**:
   - Thin C adapter statically links `libelanpress_core.a` with **0 exported Rust symbols**.
-  - Native light-mode GTK4 + Cairo guided enrollment UI with count-free two-phase guidance (center core → `"Now try another angle"` edges) and clean `fprintd` `"FP3"` import tooling.
+  - Native light-mode GTK4 + Cairo UI with count-free two-phase guidance (center → edges). `fprintd` handles device access, authorization, enrollment, storage and test verification.
 
 ---
 
 ## Hardware & Scope
 
 - **Tested hardware**: Lenovo Xiaoxin Air 14 (Arch Linux, Hyprland), ELAN USB **`04f3:0c4d`**, FW **`0x0187`**, **`150×52`**.
-- **Tested system integrations**: `fprintd`, `sudo`, `hyprlock`, `polkit`, and KeePassXC 2.8+ Quick Unlock (via Polkit).
 - **Honest limitations**:
   - Only `04f3:0c4d` (`150×52`) is currently enabled in the driver table.
   - Offline and live evaluations were performed on a single user/sensor unit; this is **not** a formal NIST/FIDO population FAR certification.
@@ -74,8 +73,9 @@ crates/elanpress-core/ (pure Rust std, rlib + staticlib)
   ├─ template.rs     EPTPL001 quantized binary codec + IEEE CRC32
   └─ ffi.rs          cbindgen C ABI v2 (include/elanpress_core.h)
   │
-  ├──▶ fprintd / PAM (sudo, hyprlock, polkit, KeePassXC 2.8+)
-  └──▶ tools/elanpress-enroll-gui/ (GTK4 + Cairo guided UI & FP3 exporter)
+  └──▶ fprintd-elanpress (device access, authorization and template storage)
+         ├──▶ standard fprintd D-Bus clients
+         └──▶ GTK4 GUI (standard API + unicast Enrollment1 guidance)
 ```
 
 Other workspace tools:
@@ -86,61 +86,40 @@ Other workspace tools:
 
 ## Quick Start (Arch Linux)
 
-Full step-by-step instructions, safety checks, and one-command rollback are documented in [`docs/m4-arch-integration.md`](docs/m4-arch-integration.md).
+See the [Arch guide](docs/m4-arch-integration.md) for upgrade and recovery instructions.
 
-### 1. Build and install the local package
+### 1. Build and install the three local packages
+
+From an Arch shell with `base-devel` and `git` installed, **outside Nix**:
 
 ```bash
-sudo pacman -S --needed libgusb fprintd
 cd packaging/arch
 makepkg -si
 ```
 
-`libfprint-elanpress-rust` provides `libfprint` and `libfprint-2.so=2-64` (replacing official `libfprint` when prompted).
+Review the transaction: `libfprint-elanpress-rust` replaces `libfprint`, `fprintd-elanpress` replaces `fprintd` (including the PAM module), and `elanpress-enroll-gui` provides the desktop app. Keep password access available.
 
-### 2. Enroll with the guided GUI and import into `fprintd`
-
-> Standard `fprintd-enroll` also works directly if you prefer CLI enrollment without the GUI.
+### 2. Enroll with the guided GUI
 
 ```bash
-# Find the current ELAN 04f3:0c4d USB node (BBB/DDD) and grant temporary access
-lsusb -d 04f3:0c4d
-sudo systemctl stop fprintd.service 2>/dev/null || true
-node=/dev/bus/usb/BBB/DDD
-sudo setfacl -m "u:$USER:rw" "$node"
-
-# Run the guided enrollment UI, test verify inside the window, then close it
-cd "$HOME"
-elanpress-enroll-gui --finger right-middle
-sudo setfacl -x "u:$USER" "$node"
-
-# Export validated FP3 print, atomically import into /var/lib/fprint, and verify via fprintd
-umask 077
-out="${XDG_DATA_HOME:-$HOME/.local/share}/elanpress-enroll-gui/right-middle.fp3"
-elanpress-enroll-gui --finger right-middle --export-fp3 "$out"
-sudo elanpress-fprintd-import --user "$USER" --finger right-middle --fp3 "$out"
-shred -u -- "$out"
-fprintd-verify --finger right-middle "$USER"
+elanpress-enroll-gui
 ```
 
-### 3. Enable fingerprint authentication (always keep password fallback)
+Select a finger and click **Enroll**. Authorize if prompted. Follow the center and edge guidance, then click **Test Verify**. `fprintd` saves the print directly. You don’t need to change USB permissions, stop the service, or import a template.
 
-Keep a separate `sudo -i` root shell open while editing PAM files.
+**Already enrolled?** Select the same finger and use **Test Verify** first. Confirming **Replace** allows `fprintd` to delete the old print *before* capturing the new one. Cancellation or failure will not restore it. For a first test, use a different, unused finger.
 
-- **`/etc/pam.d/sudo`** — add as the first line:
-  ```pam
-  auth      sufficient pam_fprintd.so
-  ```
-- **`hyprlock`** — prefer Hyprlock's native simultaneous config in `hyprlock.conf` (`auth { pam { enabled = true } fingerprint { enabled = true } }`) so you can type your password or touch the sensor immediately without editing `/etc/pam.d/hyprlock`.
-- **Polkit & KeePassXC 2.8+ Quick Unlock** — copy `/usr/lib/pam.d/polkit-1` to `/etc/pam.d/polkit-1` and add `auth sufficient pam_fprintd.so` at the top, ensure a Polkit authentication agent is running in your session, and enable **Quick Unlock (Polkit)** in KeePassXC settings.
+To verify from the command line, run `fprintd-verify -f right-middle-finger` with the finger you enrolled.
 
-See [`docs/m4-arch-integration.md`](docs/m4-arch-integration.md) for rollback commands and troubleshooting.
+Enrollment and verification do not require PAM changes. To use fingerprints for authentication, follow your distribution’s or application’s documentation.
 
 ---
 
 ## Isolated Development & Testing (Nix)
 
-All Rust core tests, `libfprint` builds, GUI builds, and packaging staging checks run completely isolated without touching `/usr`, `/etc`, or USB hardware:
+To test guided system enrollment **without installing packages or touching the sensor**, prepare the [two pinned source trees](docs/m5-fprintd.md#verification-boundaries) and run `./scripts/test-m5-nix.sh`. It enters the dedicated `.#m5` shell, uses private D-Bus instances and a temporary store, and drives GTK and the standard CLI against a local fprintd. Synthetic probes test integration, not biometric security.
+
+Other isolated checks:
 
 ```bash
 # Enter pinned dev environment
@@ -157,7 +136,7 @@ cargo fmt --check
 # Isolated GTK4 GUI build + ASan/UBSan tests + headless PNG previews
 ./scripts/build-gui-isolated.sh
 
-# Full offline Arch staging & FP3 import round-trip verification
+# Library/GUI staging and legacy FP3 import round trips (no system service)
 ./scripts/test-m4-packaging.sh
 ```
 
@@ -176,11 +155,12 @@ To preview the enrollment GUI animation without hardware:
 - [`docs/m3-mosaic.md`](docs/m3-mosaic.md) — coverage enrollment model & `EPTPL001` codec
 - [`docs/m3-driver.md`](docs/m3-driver.md) — thin C `libfprint` adapter & protocol notes
 - [`docs/m3-gui.md`](docs/m3-gui.md) — GTK4 guided UI & private storage design
-- [`docs/m4-arch-integration.md`](docs/m4-arch-integration.md) — Arch packaging, PAM setup & rollback
+- [`docs/m4-arch-integration.md`](docs/m4-arch-integration.md) — Arch installation, upgrades and recovery
+- [`docs/m5-fprintd.md`](docs/m5-fprintd.md) — guided enrollment protocol, privacy boundary and private-bus tests
 
 ---
 
 ## Credits & License
 
 - USB transport foundation based on [`filip-rs/libfprint`](https://github.com/filip-rs/libfprint) (`elanpress` driver by Filip Spanne, commit `157f5d68`) and upstream [`libfprint`](https://gitlab.freedesktop.org/libfprint/libfprint).
-- Licensed under **LGPL-2.1-or-later** — see [`LICENSE`](LICENSE).
+- Project code: **LGPL-2.1-or-later** — see [`LICENSE`](LICENSE). The [fprintd](https://gitlab.freedesktop.org/libfprint/fprintd/-/tree/v1.94.5) daemon and the changes to its GPL sources are **GPL-2.0-or-later**.

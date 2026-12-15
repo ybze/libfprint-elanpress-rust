@@ -79,15 +79,10 @@ fn synthetic_coverage_check(
 }
 
 pub fn run(sessions: &Sessions) -> Result<(), Box<dyn Error>> {
-    let expected = [
-        ("20261209-035709-right-middle", 15),
-        ("20261209-035755-right-middle", 10),
-        ("20261209-035904-right-ring", 10),
-    ];
-    if sessions.len() != 3
+    if sessions.len() != crate::EXPECTED_SESSIONS.len()
         || sessions
             .iter()
-            .zip(expected)
+            .zip(crate::EXPECTED_SESSIONS)
             .any(|((n, r), (want, count))| n != want || r.len() != count)
     {
         return Err("mosaic-eval requires the named A/B/C 15/10/10 development sessions".into());

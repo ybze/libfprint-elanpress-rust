@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Elanpress Fingerprint Enrollment
+Comment=Enroll fingerprints with guided coverage
+Exec=elanpress-enroll-gui
+Icon=fingerprint
+Terminal=false
+Categories=Settings;Security;

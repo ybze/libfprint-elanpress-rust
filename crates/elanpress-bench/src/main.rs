@@ -6,6 +6,13 @@ mod eval;
 mod mosaic_eval;
 
 type Sessions = Vec<(String, Vec<PressRecord>)>;
+
+// Both evaluators require the same exact session names and press counts.
+const SESSION_A: &str = "A";
+const SESSION_B: &str = "B";
+const SESSION_C: &str = "C";
+const EXPECTED_SESSIONS: [(&str, usize); 3] = [(SESSION_A, 15), (SESSION_B, 10), (SESSION_C, 10)];
+
 fn load(root: &Path) -> Result<Sessions, Box<dyn Error>> {
     let mut dirs = std::fs::read_dir(root)?.collect::<Result<Vec<_>, _>>()?;
     dirs.sort_by_key(|d| d.file_name());

@@ -217,11 +217,13 @@ live_status (cairo_t *cr, const GuiState *s, double pulse)
   guint rgb = 0x6b7280, dot = 0x9ca3af;
   double alpha = 1;
   if (s->phase == GUI_PHASE_ENROLL_COMPLETE || s->phase == GUI_PHASE_VERIFY_MATCH) {
-    value = s->phase == GUI_PHASE_ENROLL_COMPLETE ? "Saved locally" : "Match confirmed";
+    value = s->phase == GUI_PHASE_ENROLL_COMPLETE ? "Fingerprint saved" : "Match confirmed";
     rgb = 0x15803d; dot = 0x16a34a;
   } else if (s->phase == GUI_PHASE_VERIFY_NO_MATCH || s->phase == GUI_PHASE_ERROR) {
-    value = s->phase == GUI_PHASE_ERROR ? "Sensor unavailable" : "Not recognized — try again";
+    value = s->phase == GUI_PHASE_ERROR ? "Action stopped" : "Not recognized — try again";
     rgb = 0xb91c1c; dot = 0xdc2626;
+  } else if (s->phase == GUI_PHASE_READY && !s->retry_active) {
+    value = "Ready to enroll or verify";
   } else if (s->phase != GUI_PHASE_PREPARING && s->phase != GUI_PHASE_CONNECTING) {
     value = "Place your finger on the sensor";
     rgb = dot = 0x0067c0;
@@ -276,7 +278,7 @@ gui_render_canvas (cairo_t *cr, int width, int height, const GuiState *s)
   finger (cr, s, pulse);
   cairo_restore (cr);
   live_status (cr, s, pulse);
-  if (!verifying) {
+  if (!verifying && s->phase != GUI_PHASE_READY) {
     rounded (cr, 130, 438, 260, 5, 2.5);
     color (cr, 0xe5e7eb, 1);
     cairo_fill_preserve (cr);

@@ -1,162 +1,144 @@
-# Local Arch package
+# Local Arch split packages
 
-**Nothing here installs automatically.** For the manual, reversible Arch +
-Hyprland/hyprlock/greetd/polkit procedure, see
-[`docs/m4-arch-integration.md`](../../docs/m4-arch-integration.md).
-No PAM configuration, USB permission rules, service units or install hooks ship.
-The optional desktop entry is deliberately omitted: enrollment is CLI-selected.
-
-## Sources and reproducibility
-
-Run `makepkg` from this directory in an ordinary Arch shell (not Nix).
-`ELANPRESS_REPO_ROOT` defaults to this directory's `../..`; set it explicitly when
-using another checkout. The recipe requires the local workspace source tree;
-it is not an independently downloadable AUR source package.
-
-- Exact upstream: `filip-rs/libfprint` commit
-  `157f5d68a5a9abe610a0841165fcd814ba4c3b3d` (upstream version 1.94.10).
-- If `work/elanpress` exists, its **HEAD must match**. No fetch/reset/checkout is
-  performed there. An unexpected or incomplete checkout fails, never silently
-  uses the network. `git archive` takes committed upstream content, ignoring
-  local driver/Meson edits and build products.
-- Otherwise makepkg downloads
-  `git+https://github.com/filip-rs/libfprint.git#commit=157f5d68a5a9abe610a0841165fcd814ba4c3b3d`.
-  Git's pinned object identity is verified again before building (`SKIP` is for
-  the VCS checksum, not the commit check). Only this source acquisition may need
-  network; Cargo always uses `--offline --locked` with zero crates.io packages.
-- The recipe snapshots **only** Cargo manifests, `crates/`, `driver/`, `tools/`
-  into `$srcdir/workspace`; it never copies `private/`, `work/` or `target/`.
-  Build/check artifacts remain under `$srcdir`. Use identical reviewed local
-  source contents, toolchain/Arch package versions, build flags and
-  `SOURCE_DATE_EPOCH` when reproducing a package. Local uncommitted source edits
-  intentionally affect the result: record the repository revision and diff.
-- All patches apply to a clean archive in `$srcdir/libfprint-src`, never to
-  `work/elanpress`. `meson-integration.patch` links the offline Rust archive.
-  `staging-build.patch` changes two expected upstream configuration warnings to
-  informational messages (explicit hwdb alongside systemd and intentionally
-  disabled introspection/hardware tests), and deletes an unused NBIS counter
-  that GCC 16 diagnoses. It changes no matching/driver behavior or thresholds.
-
-The prefix is `/usr`, libdir `lib`, only `elanpress` is enabled, introspection,
-docs, installed tests and udev access rules are disabled; autosuspend hwdb is
-explicitly enabled at `/usr/lib/udev/hwdb.d`. The installed GUI is built with
-`ELANPRESS_INSTALLED_BUILD=1` and **no build-directory rpath**. Arch gets no GUI
-rpath at all. Nix-only staging links immutable `/nix/store` dependencies, while
-removing wrapper-injected source/output/build paths. Do **not** install the
-Nix-built stage on Arch; rebuild with makepkg in the Arch environment.
-
-## fprintd dependencies: both names matter
-
-Arch fprintd `1.94.5-2` requires **`libfprint` and `libfprint-2.so=2-64`**, in
-addition to dbus/glib2/glibc/libgcc/pam/polkit/systemd/systemd-libs. The recipe has:
-
-```bash
-provides=('libfprint=1.94.100' 'libfprint-2.so')
-conflicts=('libfprint')
-```
-
-The first is a compatibility provision, not a claim that the source is upstream
-1.94.100. The second is intentionally **unversioned in PKGBUILD**:
-[Arch PKGBUILD(5), provides](https://man.archlinux.org/man/PKGBUILD.5.en)
-specifies that makepkg finds `.so` provisions in the built package and appends
-the library version automatically; manually appending a version disables that
-detection. Our packaged ELF64 `usr/lib/libfprint-2.so.2` has SONAME
-`libfprint-2.so.2`, so makepkg emits **`libfprint-2.so=2-64`** in `.PKGINFO`.
-Do not confuse unversioned `.SRCINFO` input with final `.PKGINFO` output, or use
-`libfprint-2.so=2` (missing ELF class). Both provisions are needed.
-After a manual makepkg build, inspect the package without installing:
+One reviewed build and one pacman transaction install the complete stack. Run in
+an ordinary Arch shell, **not Nix**, after accepting the host-installation risks:
 
 ```sh
-bsdtar -xOf libfprint-elanpress-rust-*.pkg.tar.zst .PKGINFO
+cd packaging/arch
+makepkg -si
 ```
 
-Check for both `provides = libfprint=1.94.100` and
-`provides = libfprint-2.so=2-64`. Offline Nix staging verifies the exact ELF64
-SONAME from which makepkg derives this provision; it does not run makepkg's
-fakeroot/archive/pacman transaction or claim to test host fprintd.
+This command is for the user, not the isolated tests below. It replaces the
+system libfprint/fprintd packages. Verify enrollment, different-finger rejection
+and suspend/resume on your reader. See the [Arch guide](../../docs/m4-arch-integration.md)
+for installation and package recovery. No install hooks, service enable/start
+commands, PAM configuration or permission-relaxing polkit/udev rules are added.
+Standard pacman/system hooks may reload installed metadata during a real install.
 
-## FP3 bridge and security
+## Packages, versions and migration
 
-Exact `FpFinger` enum in pinned `libfprint/fp-print.h` (one lowercase `%x` digit):
+All three split packages have the **package-set version `1.94.10.r2-1`**.
+Arch split packages share `pkgver/pkgrel`; that version is not a claim that
+fprintd upstream is 1.94.10. Its source and `provides` version remain 1.94.5.
 
-| Finger | Hex | Finger | Hex |
-|---|---|---|---|
-| left-thumb | 1 | right-thumb | 6 |
-| left-index | 2 | right-index | 7 |
-| left-middle | 3 | right-middle | 8 |
-| left-ring | 4 | right-ring | 9 |
-| left-little | 5 | right-little | a |
+| Package | Contents / relationships |
+| --- | --- |
+| `libfprint-elanpress-rust` | Rust-backed libfprint, headers, pkg-config, autosuspend hwdb; provides `libfprint=1.94.100` and `libfprint-2.so=2-64`, conflicts with `libfprint` |
+| `fprintd-elanpress` | Patched fprintd 1.94.5, four standard CLI tools, PAM module, systemd/D-Bus/polkit files, translations and manuals; provides `fprintd=1.94.5`, conflicts with `fprintd`, depends on this exact lib package and SONAME |
+| `elanpress-enroll-gui` | GUI, English desktop entry (`Exec=elanpress-enroll-gui`), legacy `elanpress-fp3-validate` and `elanpress-fprintd-import`; depends on both exact package-set versions |
 
-`elanpress-enroll-gui --storage PATH --finger NAME --export-fp3 OUTPUT` is
-headless and device-free. It checks dictionary normal form, FP3 magic,
-`driver=elanpress`, `device_id=0`, exact finger, and byte-exact libfprint
-serialization. Atomic export shares storage's no-root/no-symlink/no-traversal,
-owned-directory 0700, owned/single-link regular-file 0600 and fsync guards.
-The stdout result is one metadata-only key=value line. Whitespace in output
-paths/usernames is refused to keep that format unambiguous. Installed absolute
-storage/export paths are confined to the XDG application directory; repository
-and relative paths retain private/-only isolation. No concurrent dictionary
-writers are supported. Real data stays in ignored private/ in the repo, or in
-the installed XDG directory outside it; never add it to git.
+`r2` upgrades the existing `1.94.10.r1` lib package **under the same name**.
+Its three old `/usr/bin/elanpress-*` files now belong only to the GUI package.
+Install/upgrade all three together (`makepkg -si` does this); pacman can transfer
+ownership within that transaction. Do not install the GUI against the old r1
+lib, force overwrites, or remove files manually. There is deliberately no
+`conflicts` between the GUI and its lib dependency. Upgrading only the lib would
+remove its old GUI files without installing their replacement.
 
-```text
-elanpress-fprintd-import --user USER --finger NAME --fp3 FILE [--state-dir DIR] [--dry-run]
-```
+The lib's `libfprint=1.94.100` compatibility provision is retained from M4, not
+an upstream source version. Keep `provides=('libfprint=1.94.100' 'libfprint-2.so')`
+in the recipe: makepkg derives the final `libfprint-2.so=2-64` from the installed
+ELF64 SONAME. The fprintd SONAME dependency is similarly resolved by makepkg.
 
-The importer requires a lowercase POSIX-style username (max 32 characters),
-regular non-symlink/single-link input, 64 bytes–4 MiB and exact FP3 magic. The
-packaged read-only `elanpress-fp3-validate FILE HEX` deserializes, checks identity
-and finger and byte-exact reserialization, including on the private publication
-snapshot. It can run as root **only because it reads files and never writes,
-initializes GTK, creates FpContext or accesses a device**. The GUI still refuses
-root. The GUI's `--validate-fp3 FILE --finger NAME` is a non-root fallback if only
-the GUI is available. If neither validator exists, a standalone copied importer
-can check only size/magic/path safety; install/use the complete package for full
-validation. No raw bytes are printed.
+## Fixed sources and offline workspace
 
-Only the exact default `/var/lib/fprint` destination permits root/service
-operations. Production requires getent user existence, root, trusted ancestors,
-root:root 0700 destination directories and 0600 print files. It stops an active
-fprintd immediately before atomic publication; it does not start the service.
-A custom state directory is **unprivileged-only**, never calls systemctl or
-getent, and is for offline testing. Dry-run validates without creating any files
-or stopping services. A mkdir lock serializes import writers; interrupted
-SIGKILL/power loss can leave `.elanpress-import.lock` for an administrator to
-inspect/remove before retrying. Fingerprint operations must not race an import;
-close clients first to prevent a new D-Bus activation during publication.
+The recipe requires this local project tree, not just a standalone downloaded
+PKGBUILD. `ELANPRESS_REPO_ROOT` defaults to `packaging/arch/../..`; set it when
+copying the recipe elsewhere.
 
-Path checks refuse symlinks along source/destination paths and writable/untrusted
-destination ancestors (except root-owned sticky dirs such as `/tmp`). Destination
-subtrees must belong to the importer UID. As with shell-based administration,
-concurrent hostile writers with that same UID are outside the trust boundary.
-The explicit `--user` selects the account; FP3's informational username does not
-select the destination. Existing other fingers are not removed.
+- libfprint: `filip-rs/libfprint` commit
+  `157f5d68a5a9abe610a0841165fcd814ba4c3b3d` (1.94.10). The existing behavior is
+  preserved: when `work/elanpress` exists its HEAD must match. Otherwise makepkg
+  downloads the git source at that exact commit.
+- fprintd: upstream 1.94.5, commit
+  `b54a007ccf58ac0ae074c7151b223f35cbd17306`. If `work/fprintd-1.94.5` exists,
+  `git archive` reads that exact commit object, regardless of HEAD/local edits.
+  An absent object fails rather than falling back to the network. If the local
+  directory is absent, makepkg downloads the freedesktop git source at the fixed
+  commit; build checks object identity again. `SKIP` is only the VCS checksum.
+- Both upstream copies remain read-only: no checkout/reset/fetch/build there.
+  Patches apply only to clean archives in `$srcdir`. fprintd uses
+  `patches/fprintd-1.94.5-elanpress.patch` with `-p1`.
+- Only Cargo manifests, `crates/`, `driver/`, `tools/` are copied into the build
+  workspace; never `private/`, `work/` or `target/`. Cargo uses
+  `--offline --locked`, with zero crates.io dependencies. The local source and
+  patches intentionally affect output: retain their reviewed revision/diff,
+  toolchain versions, flags and `SOURCE_DATE_EPOCH` for reproducibility.
+- libfprint retains the M4 Meson integration and staging diagnostic patch, with
+  only `elanpress` enabled. No matching thresholds or behavior are changed here.
+  fprintd links against the newly built library via a relocated private `.pc`
+  file, not against the host's installed libfprint.
 
-## Fully offline verification
+GUI compilation includes `fprintd_client.c` and `ELANPRESS_INSTALLED_BUILD=1`.
+The installed Arch ELF binaries have no build-directory RPATH/RUNPATH (indeed
+no rpaths). Nix-only M4 staging may retain immutable `/nix/store` dependency
+rpaths. **Never install Nix stage artifacts on Arch.**
 
-From the repository root:
+## Arch paths and security
+
+- `/usr/lib/fprintd`, `/usr/bin/fprintd-{enroll,verify,list,delete}`
+- `/usr/lib/security/pam_fprintd.so` (no `/etc/pam.d` changes)
+- `/usr/lib/systemd/system/fprintd.service`: unchanged upstream sandbox,
+  `StateDirectory=fprint`, `StateDirectoryMode=0700`
+- `/usr/share/dbus-1/{system-services,system.d,interfaces}/`: standard activation,
+  bus policy and interfaces, plus the Elanpress enrollment extension interface
+- `/usr/share/polkit-1/actions/net.reactivated.fprint.device.policy`: upstream
+  authorization defaults, no permissive override
+- `/etc/fprintd.conf`, declared in `backup` so pacman preserves user changes
+- `/usr/share/applications/elanpress-enroll-gui.desktop`
+
+The legacy FP3 tools remain **development compatibility tools**, not the normal
+desktop enrollment path. The GUI uses fprintd for normal enrollment. Headless
+`--export-fp3`/`--validate-fp3` and the standalone validator retain strict
+serialization, driver/device/finger and byte-exact round-trip checks. Installed
+storage/export stays in the XDG app directory (or private/-only isolation inside
+the repository), owned directories 0700 and single-link regular files 0600.
+The GUI refuses root. Raw biometric data must never enter git.
+
+`elanpress-fprintd-import --user USER --finger NAME --fp3 FILE [--state-dir DIR]
+[--dry-run]` retains its old guards. Custom state directories are unprivileged,
+offline-only and never call systemctl/getent. Only the default `/var/lib/fprint`
+permits privileged service handling; it stops an active fprintd before atomic
+publication and does not start it. Close clients to avoid D-Bus reactivation.
+Dry-run writes nothing. A stale `.elanpress-import.lock` after interruption needs
+administrator inspection; never use the importer as a concurrent writer.
+
+## Isolated verification (no install, services, bus or hardware)
+
+From the repository root, as an ordinary user:
 
 ```sh
-nix develop --offline -c cargo test --workspace --offline
-nix develop --offline -c cargo clippy --workspace --all-targets --offline -- -D warnings
-nix develop --offline -c cargo fmt --check
-./scripts/build-gui-isolated.sh
-./scripts/test-m4-packaging.sh
+./scripts/test-m4-packaging.sh  # offline Nix: existing lib/GUI/FP3 coverage
+./scripts/test-m5-packaging.sh  # Arch host toolchain: three real package archives
 ```
 
-The staging script runs the **actual PKGBUILD build/check/package functions**,
-not a divergent implementation. Everything it writes (including temporary files,
-caches, synthetic FP3/dictionaries, PNG and logs) is in ignored
-`target/m4-stage/`. It checks zero build warnings, three upstream unit suites,
-SONAME/ELF64, zero exported Rust symbols, rpaths, pkg-config, hwdb `04F3:0C4D`, a
-520×504 headless PNG, installed default XDG storage, byte-exact FP3 imports at
-`synthetic/elanpress/0/{8,a}`, permissions, dry-run and negative guards.
-Synthetic raw FpPrint fixtures prove the **container format**, not usable
-biometric enrollment or PAM authentication. No hardware tests run. The original
-work checkout's tracked diff is checked unchanged; no host installation occurs.
+Both scripts write only beneath `target/m5-packaging/`, never touch existing
+`packaging/arch/{src,pkg,*.pkg.tar.*}`, never use sudo, and set bus addresses to
+nonexistent staging sockets. Upstream tracked diffs are checked unchanged.
 
-Verified offline: **64/64 Rust tests**, clippy with `-D warnings`, fmt check;
-**7/7 GUI suites** normally and with ASan/UBSan/leak detection; **3/3 upstream
-unit suites**, full staging assertions and **zero build/configuration warnings**.
-Logs: `target/m4-rust-verification.log`, `target/gui/m4-verification.log`,
-`target/m4-stage/verification.log`.
+M4 invokes the shared production lib/GUI build and split package functions,
+not the full fprintd build, so the original Nix environment needs neither PAM
+nor polkit. It runs offline Rust tests, three libfprint unit suites, zero-warning
+checks, ELF/SONAME/export checks, headless PNG, XDG storage, synthetic FP3
+round-trips/permissions/dry-run and negative guards. It does not claim to build
+or test the M5 daemon. Logs: `target/m5-packaging/m4-stage/verification.log`.
+
+M5 copies the recipe into its own stage and runs **makepkg without `-s`/`-i`**,
+including `check()`, fakeroot, stripping/compression and package metadata. Needs
+Arch `base-devel` plus the recipe's `makedepends` already installed; additional
+test tools: `python`, `desktop-file-utils`, `libarchive`, `binutils` (and git
+upstream objects present for fully offline execution). Missing build dependencies
+fail, never install themselves. Upstream fprintd may warn about missing optional
+test-only `pam_wrapper`, `gi.repository.FPrint` or `pypamtest`; its integration
+suite is deliberately not run by this recipe. Automatic debug splitting is
+disabled so the result is exactly three packages. It verifies actual `.PKGINFO`,
+exact package/SONAME dependencies/provisions, disjoint migrated GUI ownership,
+standard daemon/CLI/PAM/config/man/interface paths, unchanged upstream
+systemd/D-Bus/polkit permissions, loader links to the staged library, no rpaths,
+and device-free desktop/PNG checks. Logs/packages:
+`target/m5-packaging/arch-stage/{verification.log,packages/}`.
+
+Neither test performs a pacman installation/upgrade transaction, fprintd daemon
+or PAM integration tests, real authorization, biometric enrollment/verification,
+or suspend/resume tests. Synthetic FP3 fixtures validate the container only.
+A successful stage is not acceptance of production authentication reliability.

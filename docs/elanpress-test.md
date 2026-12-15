@@ -2,7 +2,7 @@
 
 ## 为什么换路线
 
-本机 `04f3:0c4d` / 协议读取FW `0x0187` / `150×52`。MR !530加局部修补仍有未明pre-scan状态；最新旧路径日志 `private/press-once-probe-20261208-165702.log` 校准通过后首次pre-scan立即返回`0xcc`，并非权限故障。不再继续逐个扩展未知码重试。
+本机 `04f3:0c4d` / 协议读取FW `0x0187` / `150×52`。MR !530 加局部修补后仍有未明 pre-scan 状态；一次校准通过后首次 pre-scan 立即返回 `0xcc`，并非权限故障。不再继续逐个扩展未知码重试。
 
 此前“filip-rs/elanpress仅适配0c6e”的排除不完整。[该仓库PR #16](https://github.com/filip-rs/libfprint/pull/16) 已合并对**同USB ID、同FW0187、同150×52**的支持，作者报告12阶段录入及验证通过。这只是他机证据，不保证本机可靠性或误识率。
 
@@ -19,10 +19,10 @@
 ## 当前验证结果
 
 - 本机编译成功，基础unit-tests 3/3通过。完整Meson列表3通过、28跳过、1失败：`metainfo-validate`因上游issue URL不可达报警，不是驱动采集测试。未为此改源码。没有elanpress USB回放测试或安全评测通过的结论。
-- 无按压探测 `private/elanpress-calibration-no-touch-20261208-170852.log`：识别`elanpress`，尺寸150×52，背景获取成功，连续3次clear（coverage0%、mean delta8–9），随后自动取消并关闭设备。取消造成示例退出码1是预期行为，不是失败；没有录入模板。
-- 单次实机按压日志 `private/elanpress-press-once-probe-20261208-171355.log`：空载clear稳定；17:13:58.487首次touch（coverage95.7%、mean delta3630），200ms稳定等待后58.711再次touch（coverage100%、delta5000），58.712报告`Enroll stage 1 of 12 passed`。首次检测到手指至阶段通过约225ms，不是验证/解锁耗时。随后脚本预期取消、设备关闭，没有保存完整模板；此日志未验证抬手后接受下一次按压。
-- 完整录入已通过：`private/elanpress/enroll-20261208-172338.log`完成12/12，期间11次`sensor clear, ready for the next press`，随后保存并正常关闭。`private/elanpress/test-storage.variant`为93747字节、0600；首次保存前的`Error loading storage, assuming it is empty`是此前无存储文件的提示，后续验证已成功载入12张模板图像。
-- 验证 `private/elanpress/verify-20261208-172447.log`载入右中指模板，7次均`NO MATCH!`，得分顺序3、5、0、0、3、8、9，阈值12；每次均采到图像和特征，没有协议失败或质量重试，6次轮间clear。**用户明确7次全是录入的同一右中指**，所以本轮正确指0/7通过，是误拒，当前不可用于解锁。没有错误指数据；休眠恢复和安全误识率仍未知。
+- 无按压探测：识别 `elanpress`，尺寸 150×52，背景获取成功，连续 3 次 clear（coverage 0%、mean delta 8–9），随后自动取消并关闭设备。取消造成示例退出码 1 是预期行为，没有录入模板。
+- 单次实机按压：空载 clear 稳定；首次 touch（coverage 95.7%、mean delta 3630），等待 200ms 后再次 touch（coverage 100%、delta 5000），随后报告 `Enroll stage 1 of 12 passed`。首次检测到手指至阶段通过约 225ms，不是验证耗时。脚本预期取消，未保存完整模板，也未验证抬手后接受下一次按压。
+- 完整录入：12/12，期间 11 次 `sensor clear, ready for the next press`，随后保存并正常关闭。模板文件为 93747 字节、0600；首次保存前的 `Error loading storage, assuming it is empty` 是此前无存储文件的提示，后续验证已成功载入 12 张模板图像。
+- 同指验证：7 次均 `NO MATCH!`，得分顺序 3、5、0、0、3、8、9，阈值 12；每次均采到图像和特征，没有协议失败或质量重试，6 次轮间 clear。正确指 0/7 通过，均为误拒。没有错误指数据；休眠恢复和安全误识率仍未知。
 - 诊断脚本的两后端选择、12/15阶段结果解析、自动取消、临时图像删除及保留旧模板已用假程序回归；不是实机按压证据。
 
 ## 完整录入与验证入口（误拒未解决，暂不盲目重录）
@@ -58,7 +58,7 @@ python3 scripts/calibration-probe.py --backend elanpress --press-once
 
 脚本自动选7/n，不必输入。先保持手指离开，看到**“背景已获取，可以按压一次并抬起”**后，按住约0.5秒再抬起，不滑动。首次阶段结果后自动取消，不要求录入12次，也不保存完整模板。临时目录（含可能的图像）退出即删，日志留在`private/elanpress-press-once-*.log`；助手直接读取。
 
-脚本每次动态检查USB节点，缺权限时打印当前节点的`sudo setfacl`命令；只手动执行这条授权命令，再普通用户重跑脚本。不要sudo运行整个诊断，不添加永久USB规则，不改PAM/锁屏。
+脚本每次动态检查 USB 节点，缺权限时打印当前节点的 `sudo setfacl` 命令；只手动执行这条授权命令，再以普通用户重跑脚本。不要以 root 运行整个诊断或添加永久 USB 规则。
 
 空载探测（不要按压）可复测：
 

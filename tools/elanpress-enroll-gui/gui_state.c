@@ -102,17 +102,44 @@ gui_state_init (GuiState *s, const char *finger_name, uint32_t target_stages)
   gui_state_begin_prepare (s, FALSE);
 }
 
-void
-gui_state_apply_progress_print (GuiState *s, int completed_stages, FpPrint *print)
+static void
+begin_progress (GuiState *s)
 {
   s->progress_from = gui_state_progress_fraction (s);
   s->progress_us = g_get_monotonic_time ();
-  g_autoptr(GVariant) data = NULL;
   s->phase = GUI_PHASE_ENROLLING;
   s->retry_active = FALSE;
   s->retry_reason = GUI_RETRY_NONE;
   s->retry_border = FALSE;
   s->feedback_us = g_get_monotonic_time ();
+}
+
+static void
+finish_progress (GuiState *s)
+{
+  s->finger_prompt = GUI_FINGER_LIFT;
+  enrollment_hint (s);
+  if (s->next_guidance == GUI_GUIDANCE_COMPLETE)
+    g_strlcpy (s->detail, "Lift finger. Finishing and securely saving your print...", sizeof s->detail);
+}
+
+/* fprintd passes a snapshot, not a delta. Never infer progress from stage-passed:
+ * that signal also fires after the initial duplicate check. */
+void
+gui_state_apply_coverage (GuiState *s, guint accepted, GuiGuidance guidance, const double sectors[9])
+{
+  begin_progress (s);
+  s->accepted_stages = accepted;
+  s->next_guidance = guidance;
+  memcpy (s->sector_fill, sectors, sizeof s->sector_fill);
+  finish_progress (s);
+}
+
+void
+gui_state_apply_progress_print (GuiState *s, int completed_stages, FpPrint *print)
+{
+  g_autoptr(GVariant) data = NULL;
+  begin_progress (s);
   if (!gui_state_coverage_driven (s))
     s->accepted_stages = MIN ((guint) MAX (0, completed_stages), s->target_stages);
   if (print) {
@@ -156,16 +183,22 @@ gui_state_apply_progress_print (GuiState *s, int completed_stages, FpPrint *prin
       s->sector_fill[i] = isfinite (value) ? CLAMP (value, 0., 1.) : 0.;
     }
   }
-  s->finger_prompt = GUI_FINGER_LIFT;
-  enrollment_hint (s);
-  if (s->next_guidance == GUI_GUIDANCE_COMPLETE)
-    g_strlcpy (s->detail, "Lift finger. Finishing and securely saving your print...", sizeof s->detail);
+  finish_progress (s);
 }
 
-void
-gui_state_apply_retry_message (GuiState *s, const char *raw_message)
+static GuiRetryReason
+retry_reason (const char *token)
 {
   static const char *const reasons[] = {"duplicate", "low-contact", "too-short", "blurry"};
+  for (guint i = 0; i < G_N_ELEMENTS (reasons); i++)
+    if (g_str_equal (token, reasons[i]))
+      return GUI_RETRY_DUPLICATE + i;
+  return GUI_RETRY_OTHER;
+}
+
+static void
+show_retry (GuiState *s, const char *clean)
+{
   static const char *const headlines[] = {
     "Try again", "Move your finger slightly", "Press a bit firmer",
     "Hold a moment longer", "Hold your finger still", "Try again"
@@ -176,6 +209,32 @@ gui_state_apply_retry_message (GuiState *s, const char *raw_message)
     "Rest your finger steady for about half a second.",
     "Keep your finger steady until prompted to lift.", ""
   };
+  s->retry_count++;
+  s->retry_active = TRUE;
+  s->retry_border = TRUE;
+  s->retry_us = g_get_monotonic_time ();
+  s->feedback_us = s->retry_us;
+  s->finger_prompt = s->finger_prompt == GUI_FINGER_HOLD || s->finger_prompt == GUI_FINGER_LIFT ?
+                     GUI_FINGER_LIFT : GUI_FINGER_PLACE;
+  g_strlcpy (s->headline, headlines[s->retry_reason], sizeof s->headline);
+  g_strlcpy (s->detail, *details[s->retry_reason] ? details[s->retry_reason] :
+             *clean ? clean : "Lift finger, then press steadily again.", sizeof s->detail);
+  const char *invalid;
+  if (!g_utf8_validate (s->detail, -1, &invalid))
+    s->detail[invalid - s->detail] = '\0'; /* Never cut a UTF-8 character in half. */
+}
+
+void
+gui_state_apply_retry (GuiState *s, GuiGuidance guidance, const char *reason)
+{
+  s->next_guidance = guidance;
+  s->retry_reason = retry_reason (reason);
+  show_retry (s, g_str_equal (reason, "no-overlap") ? "Move closer to the highlighted area." : "");
+}
+
+void
+gui_state_apply_retry_message (GuiState *s, const char *raw_message)
+{
   g_autofree char *clean = g_utf8_make_valid (raw_message ? raw_message : "Try again with a steady press.", -1);
   g_strchomp (clean);
   char *tag = g_strrstr (clean, "[guidance=");
@@ -190,29 +249,14 @@ gui_state_apply_retry_message (GuiState *s, const char *raw_message)
           for (guint i = 0; i < G_N_ELEMENTS (tokens); i++)
             if (g_str_equal (fields[j] + strlen ("guidance="), tokens[i]))
               s->next_guidance = i;
-        } else if (g_str_has_prefix (fields[j], "reason=")) {
-          for (guint i = 0; i < G_N_ELEMENTS (reasons); i++)
-            if (g_str_equal (fields[j] + strlen ("reason="), reasons[i]))
-              s->retry_reason = GUI_RETRY_DUPLICATE + i;
-        }
+        } else if (g_str_has_prefix (fields[j], "reason="))
+          s->retry_reason = retry_reason (fields[j] + strlen ("reason="));
       }
       *tag = '\0';
       g_strchomp (clean);
     }
   }
-  s->retry_count++;
-  s->retry_active = TRUE;
-  s->retry_border = TRUE;
-  s->retry_us = g_get_monotonic_time ();
-  s->feedback_us = s->retry_us;
-  s->finger_prompt = s->finger_prompt == GUI_FINGER_HOLD || s->finger_prompt == GUI_FINGER_LIFT ?
-                     GUI_FINGER_LIFT : GUI_FINGER_PLACE;
-  g_strlcpy (s->headline, headlines[s->retry_reason], sizeof s->headline);
-  g_strlcpy (s->detail, *details[s->retry_reason] ? details[s->retry_reason] :
-             *clean ? clean : "Lift finger, then press steadily again.", sizeof s->detail);
-  const char *invalid;
-  if (!g_utf8_validate (s->detail, -1, &invalid))
-    s->detail[invalid - s->detail] = '\0'; /* Never cut a UTF-8 character in half. */
+  show_retry (s, clean);
 }
 
 void

@@ -1,0 +1,231 @@
+diff --git a/src/device.c b/src/device.c
+--- a/src/device.c
++++ b/src/device.c
+@@ -28,6 +28,7 @@
+ #include <sys/types.h>
+ #include <pwd.h>
+ #include <errno.h>
++#include <math.h>
+
+ #include "fprintd-dbus.h"
+ #include "fprintd.h"
+@@ -1854,6 +1855,143 @@
+   return TRUE;
+ }
+
++#define ELANPRESS_ENROLLMENT_IFACE "io.github.ybze.Elanpress.Enrollment1"
++
++/* Owned and exported by the same object manager as the standard Device.
++ * No methods, properties, authorization hooks or broadcast emitters are added.
++ * Unexport/removal automatically makes the extension unavailable as well. */
++void
++fprint_device_add_enrollment_interface (FprintDevice        *rdev,
++                                        GDBusObjectSkeleton *object)
++{
++  FprintDevicePrivate *priv = fprint_device_get_instance_private (rdev);
++  g_autoptr(FprintDBusElanpressEnrollment1) extension = NULL;
++
++  if (g_strcmp0 (fp_device_get_driver (priv->dev), "elanpress") != 0)
++    return;
++
++  extension = fprint_dbus_elanpress_enrollment1_skeleton_new ();
++  g_dbus_object_skeleton_add_interface (object, G_DBUS_INTERFACE_SKELETON (extension));
++}
++
++static GVariant *
++elanpress_coverage_parameters (FpPrint *print)
++{
++  g_autoptr(GVariant) data = NULL;
++  g_autoptr(GVariant) sectors = NULL;
++  guint32 outcome, accepted, target;
++  guchar guidance;
++  double x, y, angle, values[9];
++
++  if (!print)
++    return NULL;
++  g_object_get (print, "fpi-data", &data, NULL);
++  if (!data || !g_variant_is_of_type (data, G_VARIANT_TYPE ("(uuuyddd(ddddddddd))")))
++    return NULL;
++
++  g_variant_get (data, "(uuuyddd@(ddddddddd))",
++                 &outcome, &accepted, &target, &guidance, &x, &y, &angle, &sectors);
++  /* Only accepted/completed, coverage-driven progress, never a template.
++   * Pose is validated but deliberately not exposed on D-Bus. */
++  if (outcome > 1 || target != 0 || accepted < 1 || accepted > 24 ||
++      guidance > 9 || !isfinite (x) || !isfinite (y) || !isfinite (angle))
++    return NULL;
++
++  for (guint i = 0; i < G_N_ELEMENTS (values); i++)
++    {
++      g_variant_get_child (sectors, i, "d", &values[i]);
++      if (!isfinite (values[i]) || values[i] < 0.0 || values[i] > 1.0)
++        return NULL;
++    }
++
++  return g_variant_new ("(uy@ad)", accepted, guidance,
++                        g_variant_new_fixed_array (G_VARIANT_TYPE_DOUBLE,
++                                                   values, G_N_ELEMENTS (values), sizeof (double)));
++}
++
++static GVariant *
++elanpress_retry_parameters (const GError *error)
++{
++  static const char * const directions[] = {
++    "center", "up", "up-right", "right", "down-right", "down",
++    "down-left", "left", "up-left", "complete"
++  };
++  static const char * const reasons[] = {
++    "duplicate", "low-contact", "too-short", "blurry", "no-overlap", "other"
++  };
++  const char *suffix;
++
++  if (!error || error->domain != FP_DEVICE_RETRY || !error->message)
++    return NULL;
++
++  /* Match the entire, final driver suffix, not substrings or arbitrary text.
++   * Unknown tokens are dropped; error messages never leave this process here. */
++  suffix = g_strrstr (error->message, " [guidance=");
++  if (!suffix)
++    return NULL;
++  for (guint i = 0; i < G_N_ELEMENTS (directions); i++)
++    for (guint j = 0; j < G_N_ELEMENTS (reasons); j++)
++      {
++        g_autofree gchar *expected = g_strdup_printf (" [guidance=%s reason=%s]",
++                                                     directions[i], reasons[j]);
++        if (g_str_equal (suffix, expected))
++          return g_variant_new ("(ys)", (guchar) i, reasons[j]);
++      }
++  return NULL;
++}
++
++static void
++elanpress_enrollment_progress (FprintDevice *rdev,
++                               FpPrint      *print,
++                               const GError *error)
++{
++  FprintDevicePrivate *priv = fprint_device_get_instance_private (rdev);
++  GDBusInterfaceSkeleton *skeleton = G_DBUS_INTERFACE_SKELETON (rdev);
++  GDBusConnection *connection;
++  GDBusObject *object;
++  g_autoptr(GDBusInterface) extension = NULL;
++  g_autoptr(SessionData) session = NULL;
++  g_autoptr(GVariant) parameters = NULL;
++  const char *path;
++
++  /* ACTION_ENROLL is reached only through the existing authorized EnrollStart
++   * handler. Cancellation, release, disappearance and post-completion callbacks
++   * must never turn this optional telemetry into a broadcast or a new session. */
++  if (priv->current_action != ACTION_ENROLL ||
++      !priv->current_cancellable || priv->current_cancel_invocation ||
++      g_cancellable_is_cancelled (priv->current_cancellable) ||
++      g_strcmp0 (fp_device_get_driver (priv->dev), "elanpress") != 0)
++    return;
++
++  session = session_data_get (priv);
++  if (!session || session->invocation || !session->sender ||
++      !g_dbus_is_unique_name (session->sender))
++    return;
++
++  connection = g_dbus_interface_skeleton_get_connection (skeleton);
++  path = g_dbus_interface_skeleton_get_object_path (skeleton);
++  object = g_dbus_interface_get_object (G_DBUS_INTERFACE (rdev));
++  if (!connection || !path || !object)
++    return;
++  extension = g_dbus_object_get_interface (object, ELANPRESS_ENROLLMENT_IFACE);
++  if (!extension ||
++      !g_dbus_interface_skeleton_has_connection (G_DBUS_INTERFACE_SKELETON (extension), connection))
++    return;
++
++  parameters = error ? elanpress_retry_parameters (error) : elanpress_coverage_parameters (print);
++  if (!parameters)
++    return;
++  g_variant_ref_sink (parameters);
++
++  /* Do not use generated emitters: those broadcast. A unique destination is
++   * mandatory. Existing bus policy already permits service-originated signals;
++   * this methodless interface needs no new incoming policy allowance. */
++  g_dbus_connection_emit_signal (connection, session->sender, path,
++                                 ELANPRESS_ENROLLMENT_IFACE,
++                                 error ? "RetryReasonChanged" : "CoverageChanged",
++                                 parameters, NULL);
++}
++
+ static void
+ enroll_progress_cb (FpDevice *dev,
+                     gint      completed_stages,
+@@ -1863,6 +2001,9 @@
+ {
+   FprintDevice *rdev = user_data;
+   const char *name = enroll_result_to_name (FALSE, FALSE, error);
++
++  /* Also forward the last (100%) progress before upstream filters its status. */
++  elanpress_enrollment_progress (rdev, print, error);
+
+   g_debug ("enroll_stage_cb: result %s", name);
+
+diff --git a/src/fprintd.h b/src/fprintd.h
+--- a/src/fprintd.h
++++ b/src/fprintd.h
+@@ -95,6 +95,8 @@
+
+ FprintDevice *fprint_device_new (FpDevice *dev);
+ guint32 _fprint_device_get_id (FprintDevice *rdev);
++void fprint_device_add_enrollment_interface (FprintDevice        *rdev,
++                                             GDBusObjectSkeleton *object);
+
+ void fprint_device_suspend (FprintDevice       *rdev,
+                             GAsyncReadyCallback callback,
+diff --git a/src/manager.c b/src/manager.c
+--- a/src/manager.c
++++ b/src/manager.c
+@@ -405,6 +405,7 @@
+   object = fprint_dbus_object_skeleton_new (path);
+   fprint_dbus_object_skeleton_set_device (object,
+                                           FPRINT_DBUS_DEVICE (rdev));
++  fprint_device_add_enrollment_interface (rdev, G_DBUS_OBJECT_SKELETON (object));
+   g_dbus_object_manager_server_export (
+     G_DBUS_OBJECT_MANAGER_SERVER (priv->object_manager),
+     G_DBUS_OBJECT_SKELETON (object));
+diff --git a/src/meson.build b/src/meson.build
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -2,10 +2,13 @@
+ dbus_interfaces = files(
+     'net.reactivated.Fprint.Manager.xml',
+     'net.reactivated.Fprint.Device.xml',
++    'io.github.ybze.Elanpress.Enrollment1.xml',
+ )
+
+ install_data(dbus_interfaces, install_dir: dbus_interfaces_dir)
+
++# Keep optional interfaces in this generator too: its ObjectSkeleton notifies
++# generated interface properties and must know every interface we attach.
+ fprintd_dbus_sources = gnome.gdbus_codegen('fprintd-dbus',
+     sources: dbus_interfaces,
+     autocleanup: 'all',
+diff --git a/src/io.github.ybze.Elanpress.Enrollment1.xml b/src/io.github.ybze.Elanpress.Enrollment1.xml
+new file mode 100644
+--- /dev/null
++++ b/src/io.github.ybze.Elanpress.Enrollment1.xml
+@@ -0,0 +1,21 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<node>
++  <!-- Optional, signal-only telemetry. Unicast exclusively to the authorized
++       enrollment claimant; never connect generated signal emitters. -->
++  <interface name="io.github.ybze.Elanpress.Enrollment1">
++    <annotation name="org.gtk.GDBus.C.Name" value="ElanpressEnrollment1"/>
++    <!-- Nine finite sector fills in [0,1], in driver/GUI enum order.
++         Guidance: center=0, up=1, up-right=2, right=3, down-right=4,
++         down=5, down-left=6, left=7, up-left=8, complete=9. -->
++    <signal name="CoverageChanged">
++      <arg name="accepted" type="u"/>
++      <arg name="guidance" type="y"/>
++      <arg name="sectors" type="ad"/>
++    </signal>
++    <!-- reason is duplicate/low-contact/too-short/blurry/no-overlap/other. -->
++    <signal name="RetryReasonChanged">
++      <arg name="guidance" type="y"/>
++      <arg name="reason" type="s"/>
++    </signal>
++  </interface>
++</node>

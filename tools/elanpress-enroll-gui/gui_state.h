@@ -45,6 +45,8 @@ typedef struct {
 void gui_state_init (GuiState *s, const char *finger_name, uint32_t target_stages);
 void gui_state_begin_prepare (GuiState *s, gboolean verifying);
 void gui_state_apply_progress_print (GuiState *s, int completed_stages, FpPrint *print);
+void gui_state_apply_coverage (GuiState *s, guint accepted, GuiGuidance guidance, const double sectors[9]);
+void gui_state_apply_retry (GuiState *s, GuiGuidance guidance, const char *reason);
 void gui_state_apply_retry_message (GuiState *s, const char *raw_message);
 void gui_state_apply_finger_status (GuiState *s, FpFingerStatusFlags status);
 const char *gui_guidance_label (GuiGuidance guidance);

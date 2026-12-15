@@ -27,6 +27,7 @@ logic=(tools/elanpress-enroll-gui/gui_state.c tools/elanpress-enroll-gui/storage
        tools/elanpress-enroll-gui/demo.c)
 link=("$libdir/libfprint-2.so" "-Wl,-rpath,$libdir")
 gcc "${common[@]}" tools/elanpress-enroll-gui/main.c tools/elanpress-enroll-gui/gui_render.c \
+    tools/elanpress-enroll-gui/fprintd_client.c \
     "${logic[@]}" "${link[@]}" "${ui_flags[@]}" -lm -o target/gui/elanpress-enroll-gui
 test_flags=(-I"$root/driver/elanpress" -I"$root/crates/elanpress-core/include" -Wl,--wrap=geteuid)
 for mode in plain sanitized; do
@@ -103,4 +104,4 @@ resolved=$(awk '/libfprint-2.so/ {print $3}' target/gui/ldd.txt)
 [[ $(readlink -f -- "$resolved") == $(readlink -f -- "$libdir/libfprint-2.so") ]] || {
     echo "ERROR: libfprint is not the isolated M3-2 library: $resolved" >&2; exit 1;
 }
-echo "PASS: strict GTK4 build, 7 tests plain + ASan/UBSan/leaks, isolated linkage: $resolved"
+echo "PASS: strict GTK4 build, GUI tests plain + ASan/UBSan/leaks, isolated linkage: $resolved"

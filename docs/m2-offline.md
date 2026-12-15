@@ -68,10 +68,13 @@ nix develop --offline --command cargo run --release --offline -p elanpress-bench
 chmod 600 private/m2-{diagnose,eval}.txt
 ```
 
-- A = `20261209-035709-right-middle`: 15 presses / 432 frames; IDs 1..15.
-- B = `20261209-035755-right-middle`: 10 presses / 309 frames; IDs 16..25.
-- C = `20261209-035904-right-ring`: 10 presses / 221 frames; IDs 26..35.
-- Empty index session is ignored. Unexpected session names/counts are rejected,
+The public benchmark uses anonymized session directory names `A`, `B` and `C`.
+The original dataset is private and is not distributed.
+
+- A (reference finger, calibrated): 15 presses / 432 frames; IDs 1..15.
+- B (same finger, separate uncalibrated session): 10 presses / 309 frames; IDs 16..25.
+- C (different finger): 10 presses / 221 frames; IDs 26..35.
+- Empty sessions are ignored. Unexpected session names/counts are rejected,
   not silently relabeled. Files sort by name. No session/press identity enters
   the core algorithm, weights, masks or thresholds.
 - Both nearest-200ms (ties earlier) and steady-5 fusion run **all** experiments:

@@ -9,12 +9,25 @@
 #include "gui_render.h"
 #include "storage_helper.h"
 #include "demo.h"
+#include "fprintd_client.h"
+
+static const char *const fingers[] = {
+  "left-thumb", "left-index", "left-middle", "left-ring", "left-little",
+  "right-thumb", "right-index", "right-middle", "right-ring", "right-little"
+};
+static const char *const finger_labels[] = {
+  "Left thumb", "Left index", "Left middle", "Left ring", "Left little",
+  "Right thumb", "Right index", "Right middle", "Right ring", "Right little", NULL
+};
+G_STATIC_ASSERT (G_N_ELEMENTS (finger_labels) == G_N_ELEMENTS (fingers) + 1);
 
 typedef struct {
   GuiState state;
   GtkApplication *app;
   GtkWindow *window;
   GtkWidget *canvas, *verify_button, *enroll_button;
+  GtkWidget *selector;
+  FprintdClient *client;
   FpContext *context;
   FpDevice *device;
   FpPrint *saved;
@@ -31,8 +44,11 @@ static void close_and_quit (App *a);
 static void
 redraw (App *a)
 {
-  gtk_widget_set_sensitive (a->verify_button, !a->stopping && !a->busy && (a->saved || a->demo_stage >= 17));
-  gtk_widget_set_sensitive (a->enroll_button, !a->stopping && !a->busy && (a->demo || (a->device && fp_device_is_open (a->device))));
+  gboolean idle = !a->stopping && !a->busy;
+  if (a->selector)
+    gtk_widget_set_sensitive (a->selector, idle);
+  gtk_widget_set_sensitive (a->verify_button, idle && (a->client || a->saved || a->demo_stage >= 17));
+  gtk_widget_set_sensitive (a->enroll_button, idle && (a->client || a->demo || (a->device && fp_device_is_open (a->device))));
   gtk_widget_queue_draw (a->canvas);
 }
 
@@ -42,7 +58,8 @@ show_error (App *a, const char *message)
   a->state.phase = GUI_PHASE_ERROR;
   a->state.finger_prompt = GUI_FINGER_NONE;
   a->state.next_guidance = GUI_GUIDANCE_CENTER;
-  g_strlcpy (a->state.headline, "Sensor unavailable", sizeof a->state.headline);
+  a->state.retry_active = FALSE;
+  g_strlcpy (a->state.headline, a->client ? "Could not finish" : "Sensor unavailable", sizeof a->state.headline);
   g_strlcpy (a->state.detail, message, sizeof a->state.detail);
   redraw (a);
 }
@@ -80,6 +97,12 @@ request_stop (App *a)
   a->stopping = TRUE;
   if (a->cancel)
     g_cancellable_cancel (a->cancel);
+  if (a->client && a->busy) {
+    redraw (a);
+    if (!a->cancel) /* A pending replacement dialog has its own cancellable. */
+      fprintd_client_cancel (a->client);
+    return;
+  }
   /* Wait for open/enroll/verify's completion callback before closing. Never
    * quit the event loop while the driver still owns pending USB transfers.
    */
@@ -170,6 +193,20 @@ match_cb (FpDevice *device, FpPrint *match, FpPrint *print, gpointer user_data, 
 }
 
 static void
+show_verification (App *a, gboolean matched)
+{
+  a->state.last_verify_matched = matched;
+  a->state.phase = matched ? GUI_PHASE_VERIFY_MATCH : GUI_PHASE_VERIFY_NO_MATCH;
+  a->state.retry_active = FALSE;
+  a->state.finger_prompt = GUI_FINGER_NONE;
+  a->state.next_guidance = matched ? GUI_GUIDANCE_COMPLETE : GUI_GUIDANCE_CENTER;
+  g_strlcpy (a->state.headline, matched ? "Fingerprint recognized" : "Not recognized", sizeof a->state.headline);
+  g_strlcpy (a->state.detail, matched ? "Single-press match succeeded." :
+             "Try pressing again, or test another finger.", sizeof a->state.detail);
+  redraw (a);
+}
+
+static void
 verified_cb (GObject *source, GAsyncResult *result, gpointer user_data)
 {
   App *a = user_data;
@@ -192,14 +229,140 @@ verified_cb (GObject *source, GAsyncResult *result, gpointer user_data)
       show_error (a, error ? error->message : "Verification failed.");
     return;
   }
-  a->state.last_verify_matched = matched;
-  a->state.phase = matched ? GUI_PHASE_VERIFY_MATCH : GUI_PHASE_VERIFY_NO_MATCH;
-  a->state.retry_active = FALSE;
-  a->state.finger_prompt = GUI_FINGER_NONE;
-  a->state.next_guidance = matched ? GUI_GUIDANCE_COMPLETE : GUI_GUIDANCE_CENTER;
-  g_strlcpy (a->state.headline, matched ? "Fingerprint recognized" : "Not recognized", sizeof a->state.headline);
-  g_strlcpy (a->state.detail, matched ? "Single-press match succeeded." :
-             "Try pressing again, or test another finger.", sizeof a->state.detail);
+  show_verification (a, matched);
+}
+
+/* The installed path never opens a USB device or handles print bytes. */
+static void
+system_ready (App *a)
+{
+  gui_state_init (&a->state, a->finger_name, 0);
+  a->state.phase = GUI_PHASE_READY;
+  g_strlcpy (a->state.headline, "Choose a finger", sizeof a->state.headline);
+  g_strlcpy (a->state.detail, "Select a finger below, then enroll it or test a saved fingerprint.", sizeof a->state.detail);
+  redraw (a);
+}
+
+static void
+finger_selected (GtkDropDown *dropdown, GParamSpec *spec, gpointer user_data)
+{
+  App *a = user_data;
+  (void) spec;
+  guint index = gtk_drop_down_get_selected (dropdown);
+  if (!a->busy && !a->stopping && index < G_N_ELEMENTS (fingers)) {
+    a->finger = index + 1;
+    a->finger_name = fingers[index];
+    system_ready (a);
+  }
+}
+
+static void
+start_system (App *a, gboolean verify, gboolean replace)
+{
+  gui_state_init (&a->state, a->finger_name, 0);
+  a->state.preparing_verify = verify;
+  a->busy = TRUE;
+  redraw (a);
+  fprintd_client_start (a->client, a->finger_name, verify, replace);
+}
+
+static void
+replace_choice (GObject *source, GAsyncResult *result, gpointer user_data)
+{
+  App *a = user_data;
+  int choice = gtk_alert_dialog_choose_finish (GTK_ALERT_DIALOG (source), result, NULL);
+  g_clear_object (&a->cancel);
+  a->busy = FALSE;
+  if (a->stopping)
+    close_and_quit (a);
+  else if (choice == 1)
+    start_system (a, FALSE, TRUE);
+  else
+    system_ready (a);
+}
+
+static void
+confirm_replace (App *a)
+{
+  /* Upstream EnrollStart removes the old print before capturing the new one.
+   * The client already released the claim. No device is held during the dialog. */
+  const char *choices[] = {"Keep existing", "Replace", NULL};
+  g_autoptr(GtkAlertDialog) dialog = gtk_alert_dialog_new ("Replace fingerprint: %s?", finger_labels[a->finger - 1]);
+  gtk_alert_dialog_set_detail (dialog, "The current fingerprint will be deleted when recording starts. Cancelling or failing afterwards will not restore it.");
+  gtk_alert_dialog_set_buttons (dialog, choices);
+  gtk_alert_dialog_set_default_button (dialog, 0);
+  gtk_alert_dialog_set_cancel_button (dialog, 0);
+  a->busy = TRUE;
+  a->cancel = g_cancellable_new ();
+  gtk_alert_dialog_choose (dialog, a->window, a->cancel, replace_choice, a);
+}
+
+static void
+system_event (FprintdClient *client, const char *event, GVariant *data, gpointer user_data)
+{
+  App *a = user_data;
+  GuiState *s = &a->state;
+  (void) client;
+  if (g_str_equal (event, "coverage")) {
+    guint accepted;
+    guchar guidance;
+    g_autoptr(GVariant) sectors = NULL;
+    g_variant_get (data, "(uy@ad)", &accepted, &guidance, &sectors);
+    gsize count;
+    const double *values = g_variant_get_fixed_array (sectors, &count, sizeof (double));
+    if (count == G_N_ELEMENTS (s->sector_fill))
+      gui_state_apply_coverage (s, accepted, guidance, values);
+  } else if (g_str_equal (event, "retry")) {
+    guchar guidance;
+    const char *reason;
+    g_variant_get (data, "(y&s)", &guidance, &reason);
+    gui_state_apply_retry (s, guidance, reason);
+  } else if (g_str_equal (event, "finger")) {
+    gboolean needed, present;
+    g_variant_get (data, "(bb)", &needed, &present);
+    gui_state_apply_finger_status (s, (needed ? FP_FINGER_STATUS_NEEDED : 0) |
+                                      (present ? FP_FINGER_STATUS_PRESENT : 0));
+  } else if (g_str_equal (event, "status")) {
+    const char *status;
+    g_variant_get (data, "(&s)", &status);
+    if (g_str_equal (status, "enroll-stage-passed")) {
+      /* A successful duplicate check may have required a touch. Wait for
+       * the actual enrollment's fresh background before asking for another. */
+      if (s->accepted_stages == 0 && s->phase == GUI_PHASE_ENROLLING) {
+        gui_state_begin_prepare (s, FALSE);
+        g_strlcpy (s->headline, "Lift your finger", sizeof s->headline);
+      }
+    } else
+      gui_state_apply_retry_message (s, "Lift your finger, then press steadily again.");
+  } else {
+    a->busy = FALSE;
+    if (a->stopping) {
+      close_and_quit (a);
+      return;
+    }
+    if (g_str_equal (event, "existing")) {
+      confirm_replace (a);
+      return;
+    }
+    if (g_str_equal (event, "cancelled")) {
+      system_ready (a);
+      return;
+    }
+    const char *result;
+    g_variant_get (data, "(&s)", &result);
+    if (g_str_equal (event, "error"))
+      show_error (a, result);
+    else if (g_str_equal (result, "enroll-completed"))
+      gui_state_enroll_complete (s);
+    else if (g_str_equal (result, "verify-match") || g_str_equal (result, "verify-no-match"))
+      show_verification (a, g_str_equal (result, "verify-match"));
+    else if (g_str_equal (result, "enroll-duplicate"))
+      show_error (a, "This fingerprint is already enrolled. Choose another finger.");
+    else if (g_str_has_suffix (result, "-disconnected"))
+      show_error (a, "The fingerprint reader disconnected. Reconnect it and try again.");
+    else
+      show_error (a, "Fingerprint operation failed. Try again.");
+  }
   redraw (a);
 }
 
@@ -219,6 +382,10 @@ start_action (App *a, gboolean verify)
     }
     a->busy = TRUE;
     redraw (a);
+    return;
+  }
+  if (a->client) {
+    start_system (a, verify, FALSE);
     return;
   }
   if (!a->device || !fp_device_is_open (a->device))
@@ -326,12 +493,7 @@ tick_cb (gpointer user_data)
     a->ticks++;
     if (a->state.phase == GUI_PHASE_VERIFYING && a->ticks >= 20) {
       a->busy = FALSE;
-      a->state.phase = GUI_PHASE_VERIFY_MATCH;
-      a->state.last_verify_matched = TRUE;
-      a->state.next_guidance = GUI_GUIDANCE_COMPLETE;
-      a->state.finger_prompt = GUI_FINGER_NONE;
-      g_strlcpy (a->state.headline, "Fingerprint recognized", sizeof a->state.headline);
-      g_strlcpy (a->state.detail, "Single-press match succeeded.", sizeof a->state.detail);
+      show_verification (a, TRUE);
     } else if (a->state.phase != GUI_PHASE_VERIFYING) {
       guint cycle = a->ticks % 24;
       if (cycle == 2 || cycle == 0)
@@ -369,10 +531,15 @@ activate_cb (GtkApplication *application, gpointer user_data)
     " border-color: #0067C0; color: #FFFFFF; }"
     "window.elanpress-window button.suggested-action:hover { background: #005A9E; border-color: #005A9E; }"
     "window.elanpress-window button:disabled { opacity: 0.45; }");
+#if GTK_CHECK_VERSION(4, 20, 0)
+  g_object_set (gtk_settings_get_default (), "gtk-interface-color-scheme", GTK_INTERFACE_COLOR_SCHEME_LIGHT, NULL);
+#else
   g_object_set (gtk_settings_get_default (), "gtk-application-prefer-dark-theme", FALSE, NULL);
+#endif
   gtk_style_context_add_provider_for_display (gtk_widget_get_display (GTK_WIDGET (a->window)),
                                              GTK_STYLE_PROVIDER (css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-  gtk_window_set_title (a->window, a->demo ? "ELAN Fingerprint - Simulation" : "ELAN Fingerprint - Isolated Test");
+  gtk_window_set_title (a->window, a->client ? "Fingerprint enrollment" :
+                        a->demo ? "ELAN Fingerprint - Simulation" : "ELAN Fingerprint - Isolated Test");
   gtk_window_set_default_size (a->window, 520, 560);
   GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
   a->canvas = gtk_drawing_area_new ();
@@ -385,16 +552,26 @@ activate_cb (GtkApplication *application, gpointer user_data)
   gtk_box_append (GTK_BOX (box), a->canvas);
   GtkWidget *bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
   gtk_widget_add_css_class (bar, "enroll-footer");
-  g_autofree char *footer_text = g_strdup_printf ("%s · Isolated test", a->finger_name);
-  GtkWidget *label = gtk_label_new (footer_text);
-  gtk_widget_add_css_class (label, "footer-label");
-  gtk_widget_set_hexpand (label, TRUE);
-  gtk_widget_set_halign (label, GTK_ALIGN_START);
-  gtk_box_append (GTK_BOX (bar), label);
+  if (a->client) {
+    a->selector = gtk_drop_down_new_from_strings (finger_labels);
+    gtk_drop_down_set_selected (GTK_DROP_DOWN (a->selector), a->finger - 1);
+    gtk_accessible_update_property (GTK_ACCESSIBLE (a->selector), GTK_ACCESSIBLE_PROPERTY_LABEL, "Finger", -1);
+    g_signal_connect (a->selector, "notify::selected", G_CALLBACK (finger_selected), a);
+    gtk_widget_set_hexpand (a->selector, TRUE);
+    gtk_widget_set_halign (a->selector, GTK_ALIGN_START);
+    gtk_box_append (GTK_BOX (bar), a->selector);
+  } else {
+    g_autofree char *footer_text = g_strdup_printf ("%s · Isolated test", a->finger_name);
+    GtkWidget *label = gtk_label_new (footer_text);
+    gtk_widget_add_css_class (label, "footer-label");
+    gtk_widget_set_hexpand (label, TRUE);
+    gtk_widget_set_halign (label, GTK_ALIGN_START);
+    gtk_box_append (GTK_BOX (bar), label);
+  }
   a->verify_button = gtk_button_new_with_label ("Test Verify");
-  a->enroll_button = gtk_button_new_with_label ("Re-enroll");
+  a->enroll_button = gtk_button_new_with_label (a->client ? "Enroll" : "Re-enroll");
   GtkWidget *cancel = gtk_button_new_with_label ("Close");
-  gtk_widget_add_css_class (a->verify_button, "suggested-action");
+  gtk_widget_add_css_class (a->client ? a->enroll_button : a->verify_button, "suggested-action");
   gtk_box_append (GTK_BOX (bar), a->enroll_button);
   gtk_box_append (GTK_BOX (bar), a->verify_button);
   gtk_box_append (GTK_BOX (bar), cancel);
@@ -406,11 +583,19 @@ activate_cb (GtkApplication *application, gpointer user_data)
   g_signal_connect (a->enroll_button, "clicked", G_CALLBACK (enroll_clicked), a);
   a->sigint = g_unix_signal_add (SIGINT, signal_cb, a);
   a->sigterm = g_unix_signal_add (SIGTERM, signal_cb, a);
-  a->timer = g_timeout_add (100, tick_cb, a);
+  if (a->demo)
+    a->timer = g_timeout_add (100, tick_cb, a);
   redraw (a);
   gtk_window_present (a->window);
   if (a->demo) {
     start_action (a, FALSE);
+    return;
+  }
+  if (a->client) {
+    if (a->verify_first)
+      start_action (a, TRUE);
+    else
+      system_ready (a);
     return;
   }
   /* The ONLY enumeration path. Neither --demo-* branch constructs a context. */
@@ -441,13 +626,19 @@ main (int argc, char **argv)
   g_autofree char *finger_name = NULL, *storage = NULL, *demo_png = NULL, *demo_outer_png = NULL, *demo_retry_png = NULL, *demo_complete_png = NULL;
   g_autofree char *export_fp3 = NULL, *validate_fp3 = NULL;
   gboolean verify = FALSE, demo_window = FALSE;
+#if ELANPRESS_INSTALLED_BUILD
+  gboolean direct = FALSE;
+#else
+  gboolean direct = TRUE; /* Isolated development builds never contact fprintd. */
+#endif
   g_autoptr(GError) error = NULL;
   GOptionEntry options[] = {
     {"finger", 0, 0, G_OPTION_ARG_STRING, &finger_name, "Finger: left/right-thumb/index/middle/ring/little (default right-middle)", "NAME"},
+    {"direct", 0, 0, G_OPTION_ARG_NONE, &direct, "Development only: open USB directly and use local storage", NULL},
     {"storage", 0, 0, G_OPTION_ARG_FILENAME, &storage, "Variant dictionary (private/ in repo; installed: XDG application data)", "PATH"},
     {"export-fp3", 0, 0, G_OPTION_ARG_FILENAME, &export_fp3, "Export validated fprintd FP3 bytes; no display or USB", "OUTPUT_PATH"},
     {"validate-fp3", 0, 0, G_OPTION_ARG_FILENAME, &validate_fp3, "Validate FP3 metadata; no display or USB", "FILE"},
-    {"verify", 0, 0, G_OPTION_ARG_NONE, &verify, "Test a saved print without system authentication", NULL},
+    {"verify", 0, 0, G_OPTION_ARG_NONE, &verify, "Start a verification test for the selected finger", NULL},
     {"demo-render", 0, 0, G_OPTION_ARG_FILENAME, &demo_png, "Render synthetic coverage PNG without GTK display or USB", "PNG_PATH"},
     {"demo-render-outer", 0, 0, G_OPTION_ARG_FILENAME, &demo_outer_png, "Render synthetic outer-edge PNG without GTK display or USB", "PNG_PATH"},
     {"demo-render-retry", 0, 0, G_OPTION_ARG_FILENAME, &demo_retry_png, "Render synthetic retry PNG without GTK display or USB", "PNG_PATH"},
@@ -455,7 +646,7 @@ main (int argc, char **argv)
     {"demo-window", 0, 0, G_OPTION_ARG_NONE, &demo_window, "Simulated enrollment window; no USB or storage access", NULL},
     {NULL, 0, 0, 0, NULL, NULL, NULL}
   };
-  g_autoptr(GOptionContext) options_ctx = g_option_context_new ("- guided, isolated ELAN enrollment and verification");
+  g_autoptr(GOptionContext) options_ctx = g_option_context_new ("- guided ELAN enrollment and verification");
   g_option_context_add_main_entries (options_ctx, options, NULL);
   if (!g_option_context_parse (options_ctx, &argc, &argv, &error)) {
     g_printerr ("%s\n", error->message);
@@ -473,12 +664,12 @@ main (int argc, char **argv)
   umask (0077);
   if (!finger_name)
     finger_name = g_strdup ("right-middle");
-  if (!storage)
+  if (!direct && storage && !export_fp3) {
+    g_printerr ("--storage requires --direct or --export-fp3. System prints are managed by fprintd.\n");
+    return 2;
+  }
+  if (!storage && (direct || export_fp3))
     storage = gui_storage_default_path ();
-  static const char *const fingers[] = {
-    "left-thumb", "left-index", "left-middle", "left-ring", "left-little",
-    "right-thumb", "right-index", "right-middle", "right-ring", "right-little"
-  };
   FpFinger finger = FP_FINGER_UNKNOWN;
   for (guint i = 0; i < G_N_ELEMENTS (fingers); i++)
     if (g_str_equal (finger_name, fingers[i]))
@@ -524,17 +715,22 @@ main (int argc, char **argv)
       g_printerr ("PNG render failed: %s\n", cairo_status_to_string (status));
     return status == CAIRO_STATUS_SUCCESS ? 0 : 1;
   }
-  if (!demo_window && !gui_storage_validate (storage, &error)) {
+  if (direct && !demo_window && !gui_storage_validate (storage, &error)) {
     g_printerr ("Unsafe storage: %s\n", error->message);
     return 1;
   }
-  g_setenv ("FP_DRIVERS_ALLOWLIST", "elanpress", TRUE);
+  if (direct)
+    g_setenv ("FP_DRIVERS_ALLOWLIST", "elanpress", TRUE);
+  else if (!demo_window)
+    a.client = fprintd_client_new (system_event, &a);
   a.app = gtk_application_new ("org.elanpress.EnrollGui", G_APPLICATION_NON_UNIQUE);
   g_signal_connect (a.app, "activate", G_CALLBACK (activate_cb), &a);
   int status = g_application_run (G_APPLICATION (a.app), 1, argv);
   g_clear_handle_id (&a.timer, g_source_remove);
   g_clear_handle_id (&a.sigint, g_source_remove);
   g_clear_handle_id (&a.sigterm, g_source_remove);
+  if (a.client)
+    fprintd_client_free (a.client);
   if (a.device)
     g_signal_handlers_disconnect_by_data (a.device, &a);
   g_clear_object (&a.saved);

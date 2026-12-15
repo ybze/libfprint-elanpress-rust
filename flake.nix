@@ -11,7 +11,15 @@
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
     in
     {
-      devShells = forAllSystems (pkgs: {
+      devShells = forAllSystems (pkgs: rec {
+        m5 = pkgs.mkShell {
+          inputsFrom = [ default ];
+          ELANPRESS_M5_SHELL = "1";
+          packages = with pkgs; [
+            dbus polkit gettext gitMinimal
+            (python3.withPackages (ps: [ ps.python-dbusmock ps.pygobject3 ]))
+          ];
+        };
         default = pkgs.mkShell {
           packages = with pkgs; [
             # C / libfprint build toolchain

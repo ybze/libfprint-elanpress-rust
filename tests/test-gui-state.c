@@ -143,6 +143,37 @@ check_coverage (void)
 
 
 static void
+check_system_guidance (void)
+{
+  GuiState s;
+  gui_state_init (&s, "right-middle", 0);
+  gui_state_apply_finger_status (&s, FP_FINGER_STATUS_NEEDED);
+  /* The first edge actually landed on the left, not the default right.
+   * The UI must use sectors and next target, never a local scan schedule. */
+  double fill[9] = { [0] = 1., [7] = 1. / 3. };
+  gui_state_apply_coverage (&s, 6, GUI_GUIDANCE_RIGHT, fill);
+  g_assert_cmpmem (s.sector_fill, sizeof s.sector_fill, fill, sizeof fill);
+  g_assert_cmpint (s.next_guidance, ==, GUI_GUIDANCE_RIGHT);
+  g_assert_cmpstr (s.headline, ==, "Now try another angle");
+  g_assert_false (s.has_last_pose);
+  g_assert_cmpuint (gui_state_coverage_percent (&s), ==, 35);
+  gui_state_apply_retry (&s, GUI_GUIDANCE_DOWN, "duplicate");
+  gui_state_apply_finger_status (&s, FP_FINGER_STATUS_NEEDED);
+  g_assert_cmpuint (s.accepted_stages, ==, 6);
+  g_assert_cmpint (s.next_guidance, ==, GUI_GUIDANCE_DOWN);
+  g_assert_cmpint (s.retry_reason, ==, GUI_RETRY_DUPLICATE);
+  g_assert_cmpstr (s.headline, ==, "Move your finger slightly");
+  for (guint i = 0; i < G_N_ELEMENTS (fill); i++)
+    fill[i] = 1.;
+  gui_state_apply_coverage (&s, 17, GUI_GUIDANCE_COMPLETE, fill);
+  g_assert_false (s.retry_active);
+  g_assert_cmpint (s.phase, ==, GUI_PHASE_ENROLLING);
+  g_assert_cmpuint (gui_state_coverage_percent (&s), ==, 99);
+  gui_state_enroll_complete (&s); /* Only after enroll-completed. */
+  g_assert_cmpuint (gui_state_coverage_percent (&s), ==, 100);
+}
+
+static void
 check_retry (void)
 {
   static const char *const tokens[] = {"center", "up", "up-right", "right", "down-right", "down", "down-left", "left", "up-left"};
@@ -514,6 +545,7 @@ main (int argc, char **argv)
   g_test_init (&argc, &argv, NULL);
   g_test_add_func ("/gui/progress", check_progress);
   g_test_add_func ("/gui/coverage", check_coverage);
+  g_test_add_func ("/gui/system-guidance", check_system_guidance);
   g_test_add_func ("/gui/retry", check_retry);
   g_test_add_func ("/gui/finger-status", check_finger);
   g_test_add_func ("/gui/storage", check_storage);

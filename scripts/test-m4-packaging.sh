@@ -9,14 +9,17 @@ fi
 (($# == 0 && EUID != 0)) || { echo 'Run unprivileged, without arguments' >&2; exit 2; }
 cd "$root"
 umask 077
-stage=$root/target/m4-stage
-[[ ! -L $root/target && ! -L $stage ]] || { echo 'Symlink staging root forbidden' >&2; exit 1; }
+stage=$root/target/m5-packaging/m4-stage
+[[ ! -L $root/target && ! -L $root/target/m5-packaging && ! -L $stage ]] || { echo 'Symlink staging root forbidden' >&2; exit 1; }
 rm -rf -- "$stage"
 mkdir -p -- "$stage"
 # All process-owned caches, logs and temporary files stay under this stage.
 export TMPDIR=$stage/tmp HOME=$stage/home XDG_CACHE_HOME=$stage/cache XDG_DATA_HOME=$stage/data
 export CARGO_HOME=$stage/cargo-home
 mkdir -p "$TMPDIR" "$HOME" "$XDG_CACHE_HOME" "$CARGO_HOME"
+export XDG_CONFIG_HOME=$stage/config
+export DBUS_SYSTEM_BUS_ADDRESS=unix:path=$stage/no-system-bus
+export DBUS_SESSION_BUS_ADDRESS=unix:path=$stage/no-session-bus
 exec > >(tee "$stage/verification.log") 2>&1
 bash -n packaging/arch/PKGBUILD
 bash -n packaging/arch/elanpress-fprintd-import
@@ -29,7 +32,9 @@ srcdir=$stage/src
 pkgdir=$stage/pkgdir
 rm -rf -- "$srcdir" "$pkgdir" "$stage/fprint-state" "$stage/run" "$stage/data"
 mkdir -p "$srcdir" "$pkgdir" "$stage/run" "$XDG_DATA_HOME"
-(build; check; package) 2>&1 | tee "$stage/build.log"
+(_build_libfprint; _build_gui; check
+ pkgname=libfprint-elanpress-rust; package_libfprint-elanpress-rust
+ pkgname=elanpress-enroll-gui; package_elanpress-enroll-gui) 2>&1 | tee "$stage/build.log"
 python3 - "$stage/build.log" <<'PY'
 import pathlib, sys
 log = pathlib.Path(sys.argv[1]).read_text()
