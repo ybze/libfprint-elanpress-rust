@@ -2,7 +2,7 @@
 
 Press-to-unlock fingerprint engine, `libfprint` driver, and Windows Hello-style guided enrollment UI for the **ELAN `04f3:0c4d`** (`150×52`, FW `0x0187`) narrow capacitive fingerprint sensor on Linux.
 
-Built to replace swipe-only workarounds and fix genuine-finger false rejects on `150×52` press sensors, while remaining 100% compatible with standard `libfprint` / `fprintd` / PAM (`sudo`, `hyprlock`, `polkit`, KeePassXC 2.8+).
+The driver works with stock `fprintd`. The guided GUI accesses the reader directly and exports FP3 templates for import into `fprintd`.
 
 <p align="center">
   <img src="docs/assets/enroll-center.png" width="31%" alt="Phase 1: Center enrollment" />
@@ -47,7 +47,6 @@ This project keeps `elanpress`'s proven no-pre-scan USB transport as the hardwar
 ## Hardware & Scope
 
 - **Tested hardware**: Lenovo Xiaoxin Air 14 (Arch Linux, Hyprland), ELAN USB **`04f3:0c4d`**, FW **`0x0187`**, **`150×52`**.
-- **Tested system integrations**: `fprintd`, `sudo`, `hyprlock`, `polkit`, and KeePassXC 2.8+ Quick Unlock (via Polkit).
 - **Honest limitations**:
   - Only `04f3:0c4d` (`150×52`) is currently enabled in the driver table.
   - Offline and live evaluations were performed on a single user/sensor unit; this is **not** a formal NIST/FIDO population FAR certification.
@@ -74,7 +73,7 @@ crates/elanpress-core/ (pure Rust std, rlib + staticlib)
   ├─ template.rs     EPTPL001 quantized binary codec + IEEE CRC32
   └─ ffi.rs          cbindgen C ABI v2 (include/elanpress_core.h)
   │
-  ├──▶ fprintd / PAM (sudo, hyprlock, polkit, KeePassXC 2.8+)
+  ├──▶ stock fprintd (standard D-Bus API)
   └──▶ tools/elanpress-enroll-gui/ (GTK4 + Cairo guided UI & FP3 exporter)
 ```
 
@@ -86,7 +85,7 @@ Other workspace tools:
 
 ## Quick Start (Arch Linux)
 
-Full step-by-step instructions, safety checks, and one-command rollback are documented in [`docs/m4-arch-integration.md`](docs/m4-arch-integration.md).
+See the [Arch guide](docs/m4-arch-integration.md) for installation and recovery instructions. Keep password access available.
 
 ### 1. Build and install the local package
 
@@ -123,18 +122,7 @@ shred -u -- "$out"
 fprintd-verify --finger right-middle "$USER"
 ```
 
-### 3. Enable fingerprint authentication (always keep password fallback)
-
-Keep a separate `sudo -i` root shell open while editing PAM files.
-
-- **`/etc/pam.d/sudo`** — add as the first line:
-  ```pam
-  auth      sufficient pam_fprintd.so
-  ```
-- **`hyprlock`** — prefer Hyprlock's native simultaneous config in `hyprlock.conf` (`auth { pam { enabled = true } fingerprint { enabled = true } }`) so you can type your password or touch the sensor immediately without editing `/etc/pam.d/hyprlock`.
-- **Polkit & KeePassXC 2.8+ Quick Unlock** — copy `/usr/lib/pam.d/polkit-1` to `/etc/pam.d/polkit-1` and add `auth sufficient pam_fprintd.so` at the top, ensure a Polkit authentication agent is running in your session, and enable **Quick Unlock (Polkit)** in KeePassXC settings.
-
-See [`docs/m4-arch-integration.md`](docs/m4-arch-integration.md) for rollback commands and troubleshooting.
+Enrollment and verification do not require PAM changes. To use fingerprints for authentication, follow your distribution’s or application’s documentation.
 
 ---
 
@@ -176,7 +164,7 @@ To preview the enrollment GUI animation without hardware:
 - [`docs/m3-mosaic.md`](docs/m3-mosaic.md) — coverage enrollment model & `EPTPL001` codec
 - [`docs/m3-driver.md`](docs/m3-driver.md) — thin C `libfprint` adapter & protocol notes
 - [`docs/m3-gui.md`](docs/m3-gui.md) — GTK4 guided UI & private storage design
-- [`docs/m4-arch-integration.md`](docs/m4-arch-integration.md) — Arch packaging, PAM setup & rollback
+- [`docs/m4-arch-integration.md`](docs/m4-arch-integration.md) — Arch installation and recovery
 
 ---
 

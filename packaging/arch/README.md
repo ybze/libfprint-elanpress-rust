@@ -1,7 +1,6 @@
 # Local Arch package
 
-**Nothing here installs automatically.** For the manual, reversible Arch +
-Hyprland/hyprlock/greetd/polkit procedure, see
+**Nothing here installs automatically.** For Arch installation and recovery, see
 [`docs/m4-arch-integration.md`](../../docs/m4-arch-integration.md).
 No PAM configuration, USB permission rules, service units or install hooks ship.
 The optional desktop entry is deliberately omitted: enrollment is CLI-selected.
