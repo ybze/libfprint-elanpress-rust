@@ -76,7 +76,7 @@ elanpress-enroll-gui --finger right-middle --export-fp3 "$out"
 sudo elanpress-fprintd-import --user "$USER" --finger right-middle --fp3 "$out"
 shred -u -- "$out"  # best effort only; SSD/COW/snapshots may retain old blocks
 # If shred is unavailable, remove with: rm -f -- "$out"
-fprintd-verify --finger right-middle "$USER"
+fprintd-verify --finger right-middle-finger "$USER"
 ```
 
 The exporter validates libfprint FP3 identity/finger and byte-exact
@@ -89,9 +89,9 @@ only; metadata username does not override the explicit `--user` destination.
 Do not put real dictionaries, exports, screenshots or debug logs into git.
 The local GUI dictionary remains after deleting the temporary export.
 
-**Native alternative:** `fprintd-enroll --finger right-middle "$USER"`, then
-`fprintd-verify --finger right-middle "$USER"`. This uses driver guidance through
-fprintd, without the GUI coverage display, export/import or a USB ACL.
+**Native alternative:** `fprintd-enroll --finger right-middle-finger "$USER"`, then
+`fprintd-verify --finger right-middle-finger "$USER"`. This uses stock `fprintd`
+without the GUI coverage display, export/import or a USB ACL.
 
 **Optional persistent GUI access (explicit opt-in only):** an administrator may
 create `/etc/udev/rules.d/70-elanpress-local.rules` containing only:

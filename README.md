@@ -101,6 +101,8 @@ makepkg -si
 
 > Standard `fprintd-enroll` also works directly if you prefer CLI enrollment without the GUI.
 
+Choose an unused finger: importing replaces any existing print for that finger. The GUI and importer use `right-middle`; the standard `fprintd` tools use `right-middle-finger`.
+
 ```bash
 # Find the current ELAN 04f3:0c4d USB node (BBB/DDD) and grant temporary access
 lsusb -d 04f3:0c4d
@@ -119,7 +121,7 @@ out="${XDG_DATA_HOME:-$HOME/.local/share}/elanpress-enroll-gui/right-middle.fp3"
 elanpress-enroll-gui --finger right-middle --export-fp3 "$out"
 sudo elanpress-fprintd-import --user "$USER" --finger right-middle --fp3 "$out"
 shred -u -- "$out"
-fprintd-verify --finger right-middle "$USER"
+fprintd-verify --finger right-middle-finger "$USER"
 ```
 
 Enrollment and verification do not require PAM changes. To use fingerprints for authentication, follow your distribution’s or application’s documentation.
