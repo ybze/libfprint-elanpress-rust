@@ -1,4 +1,4 @@
-# M5 — Guided system enrollment
+# Guided system enrollment over fprintd (M5)
 
 The installed GTK app is a peer of `fprintd-enroll`, not its replacement. Only the daemon opens the sensor, runs the driver, checks Polkit authorization, and stores system prints. No new privileged helper, bus name, writable API or authorization rule is required. The normal flow does not open a local dictionary, export an FP3 file, or request USB permissions.
 
@@ -31,7 +31,7 @@ The isolated project launcher still uses direct libfprint. Installed `--direct` 
 
 ## Verification boundaries
 
-The Nix integration test needs the two [pinned Git objects](../packaging/arch/README.md#fixed-sources-and-offline-workspace) locally. From the project root, clone **only missing trees** (no checkout/reset of existing work):
+The Nix integration test needs the two [pinned Git objects](../packaging/arch/README.md#pinned-sources-and-offline-build) locally. From the project root, clone **only missing trees** (no checkout/reset of existing work):
 
 ```sh
 git clone --no-checkout https://github.com/filip-rs/libfprint.git work/elanpress

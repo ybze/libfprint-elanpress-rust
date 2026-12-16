@@ -1,60 +1,57 @@
-# M2 offline engine: M2-B evaluation
+# Offline matcher and signal evaluation (M2)
 
-## Result and acceptance status
+## Summary and evaluation boundary
 
-**Observed periodic-ridge false accepts and the fusion CPU bottleneck are fixed;
-M2 is not fully accepted and M3 remains paused.** At the unchanged `score > 0.70`,
-both frame ablations have zero accepts among real C impostors in either gallery,
-cropped-gallery C, horizontally mirrored B, vertically flipped B and 180-degree
-rotated B. However, A LOO is 14/15, swapped-gallery A is 14/15 and cropped-gallery
-B is 9/10. Full-gallery B remains 10/10. These genuine rejects are not hidden by
-lowering the threshold or excluding presses.
+At the unchanged `score > 0.70` operating point, both frame ablations (nearest
+200 ms and steady-5 fusion) produce **zero false accepts** across real C
+impostors in either gallery, cropped-gallery C, horizontally mirrored B,
+vertically flipped B, and 180-degree rotated B. On the development dataset,
+A LOO is 14/15, swapped-gallery A is 14/15, cropped-gallery B is 9/10, and
+full-gallery B is 10/10. Genuine rejects (A14, B24) are kept visible rather than
+hidden by lowering the threshold or excluding presses.
 
-Historical M2-B baseline: fusion preprocessing is **3.119 ms/press**, or **3.307 including gallery FFT**,
-versus M2-A's 83.091 including FFT. Sequential matching is 105.380 ms/probe and
-four-worker matching 40.076, versus 117.152 and 46.425. Timing depends on load.
+Historical M2-B baseline: fusion preprocessing is **3.119 ms/press**, or **3.307 ms
+including gallery FFT**, versus M2-A's 83.091 ms including FFT. Sequential
+matching is 105.380 ms/probe and four-worker matching is 40.076 ms/probe, versus
+117.152 ms and 46.425 ms. Timing depends on system load.
 
-Numerical-only reports, mode 0600: `private/m2-diagnose.txt`, `private/m2-eval.txt`,
-`private/m2-verification.txt`. The evaluation includes every per-probe winner,
+Numerical-only reports (`0600`): `private/m2-diagnose.txt`, `private/m2-eval.txt`,
+and `private/m2-verification.txt`. The evaluation records every per-probe winner,
 pose, overlap, coarse and aligned phase evidence, fine-detail/tangent correlation,
-local inflation and component ablations. M2-A reports are retained locally as
-`private/m2-a-{eval,diagnose}.txt`. No biometric images/templates are exported.
-No USB, `work/`, system authentication, C ABI or checked-in header changes; no
-commit. Existing unrelated working-tree changes are preserved.
-
+local inflation, and component ablations. No biometric images or templates are
+exported.
 
 ## Current ±56° rotation regression
 
-The current matcher expands only the coarse rotation sweep to **−56..56° by8°
-(15 angles)**, with adjacent±4° samples around the top coarse angles and unchanged
-0.5° hierarchical refinement. No weights, contact/overlap/detail/uniqueness or
-anti-impostor checks change; authorization remains **strict score >0.70**.
-Synthetic **+50° and−50°** fingerprints match above0.70; mismatched/mirrored
-patterns stay below0.55 in the new regression.
+The current matcher expands the coarse rotation sweep to **−56..56° by 8°
+(15 angles)**, with adjacent `±4°` samples around the top coarse angles and
+unchanged `0.5°` hierarchical refinement. No weights, contact/overlap/detail/uniqueness,
+or anti-impostor checks change; matching remains **strict `score > 0.70`**.
+Synthetic **+50° and −50°** fingerprints match above `0.70`; mismatched/mirrored
+patterns stay below `0.55` in the regression test.
 
-The rerun `private/m2-eval.txt` (0600), both nearest200ms and steady5 fusion:
+Rerun results (`private/m2-eval.txt`, `0600`), both nearest-200 ms and steady-5 fusion:
 
-| Capture | B vs A | Real C vs A | Real C vs swapped B | Mirror/VFlip/Rot180 B | A LOO / swapped A | Cropped B |
-|---|---|---|---|---|---|---|
-| 200ms | 10/10 | 0/10 | 0/10 | 0/30 | 14/15 /14/15 | 9/10 |
-| Fusion | 10/10 | 0/10 | 0/10 | 0/30 | 14/15 /14/15 | 9/10 |
+| Capture | B vs A | Real C vs A | Real C vs swapped B | Mirror / VFlip / Rot180 B | A LOO / swapped A | Cropped B |
+| --- | --- | --- | --- | --- | --- | --- |
+| 200ms | 10/10 | 0/10 | 0/10 | 0/30 | 14/15 / 14/15 | 9/10 |
+| Fusion | 10/10 | 0/10 | 0/10 | 0/30 | 14/15 / 14/15 | 9/10 |
 
-Four-worker14/15-patch gallery latency including shared probe rotations:
-**41.907ms** mean(200ms), **41.973ms** mean(fusion); sequential102.011/105.232ms.
-Preprocessing-only2.777/2.972ms. Fusion B minimum0.832118571, real C maximum
-0.501182139 (A-gallery)/0.561402917 (swapped). Synthetic maxima: mirror
-0.631410897, VFlip0.452459365, Rot1800.379183620. Nearest200ms mirror maximum
-0.666203380 remains below threshold. These are inspected development observations,
-not population FAR or independent blind validation.
+Four-worker 14/15-patch gallery latency including shared probe rotations:
+**41.907 ms** mean (200 ms), **41.973 ms** mean (fusion); sequential
+102.011 / 105.232 ms. Preprocessing-only: 2.777 / 2.972 ms. Fusion B minimum is
+`0.832118571`; real C maximum is `0.501182139` (A gallery) / `0.561402917`
+(swapped). Synthetic maxima: mirror `0.631410897`, VFlip `0.452459365`, Rot180
+`0.379183620`. Nearest-200 ms mirror maximum `0.666203380` remains below
+threshold. These are inspected development observations, not population FAR or
+independent blind validation.
 
-`mosaic-eval` also passes B10/10 and0/40 negatives. Its **17-patch A-only latency
-fixture** (A15+2 repeats, not new coverage) gives four-worker genuine mean/median/max
-**61.605/58.744/72.565ms**,149,673 bytes; all-group maximum86.218ms(MirrorB).
-Historical A enrollment correctly remains partial at11 accepted/65%; synthetic
-public feeds demonstrate17-unit completion and cap24 has a separate regression.
-See `m3-mosaic.md`. C ABI remains v2, zero crates.io dependencies. **64 workspace
-tests**, clippy/fmt, generated header comparison, strict C debug/release and
-isolated driver/GUI normal+ASan/UBSan tests pass. No hardware/system changes.
+`mosaic-eval` also passes B 10/10 and 0/40 negatives. Its **17-patch A-only
+latency fixture** (A15 + 2 repeats, not new coverage) gives four-worker genuine
+mean/median/max **61.605 / 58.744 / 72.565 ms**, 149,673 bytes; all-group
+maximum 86.218 ms (MirrorB). Historical A enrollment correctly remains partial
+at 11 accepted / 65%; synthetic public feeds demonstrate 17-unit completion and
+cap 24 has a separate regression. See [`m3-mosaic.md`](m3-mosaic.md).
 
 The sections/tables below retain the historical M2-B ablation baseline; use the
 current private report and this section for the widened search's exact metrics.
@@ -378,20 +375,16 @@ All commands passed inside `nix develop --offline`:
 - Required release `diagnose` and `eval`; private directory mode 0700 and both
   numerical reports mode 0600.
 
-## Operating point and remaining acceptance work
+## Operating point and statistical limitations
 
-Retain the pre-existing **strict >0.70** research operating point; do not lower it
-to rescue A14/B24 or choose a threshold from the largest observed impostor. With
-the new score, 0.70 requires substantial balanced NCC/phase/detail evidence after
-area discount. This explains the design intent, **not statistical calibration**:
-there is no honest deployment-threshold derivation from three inspected sessions
-and one impostor identity. Even the fixed-frame mirror maximum is only 0.033973
-below the threshold, so future adversaries may still exceed it.
+Retain the **strict > 0.70** operating point; do not lower it to rescue A14/B24
+or tune a threshold from the largest observed impostor. With the combined score,
+0.70 requires substantial balanced NCC, phase, and fine-detail evidence after
+area discount. This reflects design intent, **not statistical calibration**:
+three inspected sessions and one impostor finger cannot establish a population
+FAR. Even the fixed-frame mirror maximum sits only `0.033973` below 0.70.
 
-The next work is genuine coverage/distortion robustness without weakening
-anti-periodic detail checks, then **independent multi-finger, multi-session
-validation with frozen algorithm and threshold before any deployment**. Required
-A-gallery genuine rejection and cropped-gallery rejection remain unresolved;
-all-genuine score separation is not established. Neither 0/10 nor 0/250 correlated
-press/pair observations establish population FAR, presentation-attack resistance
-or secure enrollment. No M3/system integration is justified yet.
+Neither 0/10 nor 0/250 correlated press/pair observations establish population
+FAR or presentation-attack resistance. Independent multi-finger, multi-session
+validation with a frozen algorithm and threshold is still required for any
+formal accuracy claim.

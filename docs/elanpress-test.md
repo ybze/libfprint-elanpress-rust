@@ -1,4 +1,6 @@
-# 现成 elanpress 驱动的独立验证
+# 现成 elanpress 驱动的独立验证（历史调研记录）
+
+> 本文件记录在开发自研 Rust 核心引擎之前，对上游 `filip-rs/libfprint`（`elanpress`）进行的独立评估及同指误拒排查。当前方案已在此 USB 底座上替换为自研引擎与引导录入，见根目录 [`README.zh-CN.md`](../README.zh-CN.md)。
 
 ## 为什么换路线
 
@@ -36,7 +38,7 @@ bash scripts/fingerprint-test.sh enroll --backend elanpress
 - 选择`7`（右中指）并回车，后续一直使用右中指；这版不会问更新模板，不用输入`n`。
 - 开始先离开，看到`captured background frame`再按约0.5秒。每次阶段通过后抬起，等`sensor clear, ready for the next press`再按；各次稍变落点，不滑动，也别一直按住。
 - 录入需12个通过阶段，等程序正常结束；模板应保存在`private/elanpress/test-storage.variant`。重新录入同一编号会覆盖此隔离目录内该指模板；失败时不要自行把部分阶段当作完整模板。
-- 日志`private/elanpress/enroll-*.log`，助手直接检查；若录入报错，先看日志，不继续验证不存在/旧的模板。
+- 日志保存在 `private/elanpress/enroll-*.log`；若录入报错，应先检查日志，不继续验证不存在或旧的模板。
 
 录入成功后再运行：
 
@@ -56,7 +58,7 @@ bash scripts/fingerprint-test.sh verify --backend elanpress
 python3 scripts/calibration-probe.py --backend elanpress --press-once
 ```
 
-脚本自动选7/n，不必输入。先保持手指离开，看到**“背景已获取，可以按压一次并抬起”**后，按住约0.5秒再抬起，不滑动。首次阶段结果后自动取消，不要求录入12次，也不保存完整模板。临时目录（含可能的图像）退出即删，日志留在`private/elanpress-press-once-*.log`；助手直接读取。
+脚本自动选 `7`/`n`，不必输入。先保持手指离开，看到**“背景已获取，可以按压一次并抬起”**后，按住约 0.5 秒再抬起，不滑动。首次阶段结果后自动取消，不要求录入 12 次，也不保存完整模板。临时目录（含可能的图像）退出即删，日志留在 `private/elanpress-press-once-*.log`。
 
 脚本每次动态检查 USB 节点，缺权限时打印当前节点的 `sudo setfacl` 命令；只手动执行这条授权命令，再以普通用户重跑脚本。不要以 root 运行整个诊断或添加永久 USB 规则。
 
@@ -81,7 +83,7 @@ meson compile -C work/elanpress/build -j 4
 LD_LIBRARY_PATH="$PWD/work/deps/usr/lib" meson test -C work/elanpress/build --suite unit-tests --print-errorlogs
 ```
 
-旧路径源码、补丁和日志保留供查证，见`docs/mr530-test.md`；不再让用户继续旧路径重录。新旧模板互不兼容；后续如做持久录入，应另用隔离数据目录，不能混用。
+旧路径源码、补丁和日志保留供查证，见 [`mr530-test.md`](mr530-test.md)。新旧模板互不兼容，隔离数据目录不可混用。
 
 ## 离线定位同指误拒
 

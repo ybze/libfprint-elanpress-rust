@@ -1,6 +1,6 @@
-# ELAN 按压识别：MR !530 独立测试
+# ELAN 按压识别：MR !530 独立测试（历史调研记录）
 
-> 此预扫描修补路线已停止，本文仅保留旧实验查证。最新旧路径遇未明0xcc；现成elanpress已明确支持同ID/FW，当前验证见[elanpress-test.md](elanpress-test.md)。不要继续按本文重录；新驱动须显式带`--backend elanpress`。
+> 此预扫描修补路线已停止，本文仅保留前期实验记录。该路径在 FW `0x0187` 上遇到未明 `0xaf`/`0xcc` 状态码；后续调研转向无 pre-scan 的 `elanpress` 底座（见 [`elanpress-test.md`](elanpress-test.md)），并在此基础上构建了当前 Rust 引擎（见 [`README.zh-CN.md`](../README.zh-CN.md)）。
 
 ## 当前结论
 
@@ -80,8 +80,7 @@ git -C work/libfprint fetch --depth=32 origin refs/merge-requests/530/head:mr-53
 git -C work/libfprint checkout bc986621b906546836cb008355c1e8d5cd88a0db
 ```
 
-## 后续判断
+## 停用原因
 
-1. 可再做两次单次短按，助手读所有新增press-once日志；af未出现仍标未验证，不无限重复等触发。短按稳定后再讨论完整录入。
-2. 采集失败就检查公共采集路径；采集成功但匹配失败，再看关键点与分数，不先降阈值。
-3. 达到基本可用并完成错误手指初筛后，再讨论 Arch PKGBUILD、fprintd 接入和休眠恢复。
+- 即使补充了满帧抬手排空、校准预算扩展与 `0xaf` 缓冲处理，仍在首次 pre-scan 遇到未明 `0xcc` 状态码。
+- 在未知固件状态机含义的情况下继续堆叠重试补丁不可靠，因此停止 MR !530 路线，改用绕开 `0x40 0x3f` pre-scan 的采集底座。

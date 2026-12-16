@@ -1,4 +1,4 @@
-# Arch integration and recovery — M4/M5
+# Arch Linux installation, enrollment, and rollback
 
 This guide covers installation, enrollment, verification and package recovery for the ELAN `04f3:0c4d` reader on Arch Linux. For system or application authentication, follow the relevant distribution or application documentation.
 
@@ -7,7 +7,7 @@ This guide covers installation, enrollment, verification and package recovery fo
 - Know your password; verify a usable TTY and keep password authentication intact.
 - Keep an authenticated recovery terminal open during upgrades. Back up any custom `/etc/fprintd.conf` first.
 - Test enrollment, verification, different-finger rejection and suspend/resume on your reader. Isolated tests do not establish biometric accuracy.
-- For isolated build checks and the D-Bus contract see [M5](m5-fprintd.md).
+- For isolated build checks and the D-Bus contract see [Guided system enrollment over fprintd](m5-fprintd.md).
 
 ## 1 — Install or upgrade the local package set (manual opt-in)
 
@@ -79,12 +79,12 @@ serialize/deserialize round-trip. The importer validates a private snapshot,
 stops an active fprintd before publication, and writes
 `/var/lib/fprint/$USER/elanpress/0/8` atomically, root:root 0600 with root:root
 0700 directories. Next D-Bus use reactivates fprintd. Right-little is `a`, not
-`10`; all mappings are in the packaging README. Reimport replaces that finger
+`10`; all mappings are in the [packaging README](../packaging/arch/README.md#finger-slot-mappings). Reimport replaces that finger
 only; metadata username does not override the explicit `--user` destination.
 Do not put real dictionaries, exports, screenshots or debug logs into git.
 The local GUI dictionary remains after deleting the temporary export.
 
-For the isolated project launcher see [M3 GUI](m3-gui.md). Never run the GUI as root. Remove any older manual `uaccess` rule or node ACL if no longer needed.
+For the isolated project launcher see [GTK4 guided UI](m3-gui.md). Never run the GUI as root. Remove any older manual `uaccess` rule or node ACL if no longer needed.
 
 ## 3 — Package rollback
 

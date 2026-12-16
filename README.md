@@ -1,59 +1,83 @@
-# elanpress-rust
+<div align="center">
 
-Press-to-unlock fingerprint engine, `libfprint` driver, and Windows Hello-style guided enrollment UI for the **ELAN `04f3:0c4d`** (`150×52`, FW `0x0187`) narrow capacitive fingerprint sensor on Linux.
+# libfprint-elanpress-rust
 
-The guided GUI uses the **`fprintd-elanpress`** extension for live coverage and placement hints. Other clients use the standard `fprintd` D-Bus API.
+Press-based fingerprint engine, `libfprint` driver, and guided GTK4 enrollment UI for the **ELAN `04f3:0c4d`** reader on Linux.
 
-<p align="center">
-  <img src="docs/assets/enroll-center.png" width="31%" alt="Phase 1: Center enrollment" />
-  <img src="docs/assets/enroll-edges.png" width="31%" alt="Phase 2: Edge enrollment" />
-  <img src="docs/assets/enroll-complete.png" width="31%" alt="Enrollment complete" />
-</p>
+ELAN `04f3:0c4d` · `150×52` · FW `0x0187` · Rust `std` + C
 
-> *Preview renders generated from synthetic fixtures (`--demo-render`); no real biometric data is stored in this repository.*
+**English** · [简体中文](README.zh-CN.md)
 
----
+</div>
 
-## Why this exists
+| Center | Edges | Complete |
+| :---: | :---: | :---: |
+| <img src="docs/assets/enroll-center.png" alt="Center enrollment" width="260" /> | <img src="docs/assets/enroll-edges.png" alt="Edge enrollment" width="260" /> | <img src="docs/assets/enroll-complete.png" alt="Enrollment complete" width="260" /> |
 
-On small `150×52` (~7.6 × 2.6 mm) ELAN press sensors:
-1. Standard `libfprint` swipe mode is awkward on a small press pad, and pre-scan (`0x40 0x3f`) can stall or return ambiguous `0xaf`/`0xcc` responses on FW `0x0187`.
-2. [`filip-rs/libfprint`](https://github.com/filip-rs/libfprint)'s `elanpress` driver solves USB stability cleanly by detecting touch via frame differences instead of pre-scan, but its fixed-200ms single-frame capture + generic SIFT matcher suffers severe genuine-finger false rejects on some `150×52` units (0/7 genuine verification on our unit; see also upstream issues [#7](https://github.com/filip-rs/libfprint/issues/7) and [#12](https://github.com/filip-rs/libfprint/issues/12)).
-3. Blind enrollment without visual coverage feedback makes it hard to know which parts of the fingertip have been captured on such a narrow strip.
-
-This project keeps `elanpress`'s proven no-pre-scan USB transport as the hardware foundation and replaces capture, preprocessing, matching, template storage, and enrollment guidance with a zero-dependency Rust core + native GTK4 guided UI.
+<p align="center"><sub>Synthetic renders generated with <code>--demo-render</code>. No biometric data is stored in this repository.</sub></p>
 
 ---
 
-## Highlights
+## Background
 
-- **Zero external Rust dependencies** (`std` only): deterministic, fast offline builds with `nix develop` or Arch `makepkg`.
-- **Steady-frame burst capture & DC-invariant preprocessing**:
-  - Pre-LED hardware calibration (`0x40 0x23` / `0x40 0x24`, ordered before `0x40 0x31` LED enable) with safe fallback if calibration stalls.
-  - Captures multi-frame 14-bit raw bursts (~40.8 fps) and fuses the 5 lowest-motion steady frames (~3.1 ms/press).
-  - Bandpass DoG + local normalization without relying on absolute DC baseline (survives all-zero and nonuniform sensor backgrounds).
-- **Small-area 2D hybrid matcher (`score > 0.70`)**:
-  - Pure-Rust radix-2 2D FFT Band-Limited Phase-Only Correlation (BLPOC) across **`±56°`** rotation.
-  - Verified by full-resolution aligned phase correlation, anisotropic along-ridge / cross-ridge peak uniqueness, fine-detail & tangent-derivative correlation, tight `±1 px` elastic block consistency, and overlap-area confidence.
-  - ~35–62 ms per probe (4 workers) for 12–17 patch templates.
-- **Compact CRC32-checked binary templates (`EPTPL001`)**:
-  - Quantized `i8` normalized ridge field + 1-bit contact mask (~8.8 KB/patch; ~150 KB for 17 patches), stored inside standard `libfprint` `"FP3"` `FpPrint` payloads.
-- **Standard `libfprint` C ABI + Windows Hello-style GTK4 UI**:
-  - Thin C adapter statically links `libelanpress_core.a` with **0 exported Rust symbols**.
-  - Native light-mode GTK4 + Cairo UI with count-free two-phase guidance (center → edges). `fprintd` handles device access, authorization, enrollment, storage and test verification.
+Small `150×52` (~7.6 × 2.6 mm) ELAN capacitive press pads have three practical problems on Linux:
 
----
+1. Standard `libfprint` swipe capture is awkward on a press pad, and the `pre-scan` command (`0x40 0x3f`) can stall or return undocumented `0xaf` / `0xcc` bytes on FW `0x0187`.
+2. [`filip-rs/libfprint`](https://github.com/filip-rs/libfprint)'s `elanpress` driver drops `pre-scan` and detects touch from frame differences, which fixes USB stability, but its single-frame capture at 200 ms plus SIFT matching rejected 7/7 genuine presses on our unit (similar reports exist in upstream issues [#7](https://github.com/filip-rs/libfprint/issues/7) and [#12](https://github.com/filip-rs/libfprint/issues/12)).
+3. Blind presses on a 2.6 mm-tall strip leave large parts of the fingertip uncovered unless the enrollment UI guides where to press next.
 
-## Hardware & Scope
+This repository keeps `elanpress`'s no-pre-scan USB transport and replaces the rest of the pipeline: burst capture, preprocessing, matching, template storage, a minimal `fprintd` signal extension, and a guided GTK4 enrollment app.
 
-- **Tested hardware**: Lenovo Xiaoxin Air 14 (Arch Linux, Hyprland), ELAN USB **`04f3:0c4d`**, FW **`0x0187`**, **`150×52`**.
-- **Honest limitations**:
-  - Only `04f3:0c4d` (`150×52`) is currently enabled in the driver table.
-  - Offline and live evaluations were performed on a single user/sensor unit; this is **not** a formal NIST/FIDO population FAR certification.
-  - The Arch package builds `libfprint` with `-Ddrivers=elanpress` only and conflicts with official `libfprint` (other fingerprint readers are not enabled in this build).
-  - Online template self-learning after successful verification is not implemented in v0.1.
+## How it works
 
----
+| Stage | Implementation |
+| --- | --- |
+| **Capture** | Pre-LED hardware calibration (`0x40 0x23` / `0x40 0x24`, with stall fallback), 14-bit bursts (~40.8 fps), steady-5 frame fusion (~3.1 ms/press), and DC-invariant DoG + local normalization (works even on all-zero or uneven sensor backgrounds). |
+| **Matching** | Pure-`std` Rust radix-2 2D FFT BLPOC across `±56°`, verified with full-resolution phase correlation, along-/cross-ridge peak uniqueness, fine-detail and tangent-derivative correlation, `±1 px` elastic block consistency, and overlap-area confidence. Fixed threshold `score > 0.70`; ~35–62 ms/probe on 4 threads for 12–17 patches. |
+| **Templates** | Compact `EPTPL001` binary blobs (`i8` quantized ridge fields + 1-bit contact masks, ~8.8 KB/patch, ~150 KB for 17 patches) with IEEE CRC32, stored inside standard `libfprint` `FP3` `FpPrint` payloads. |
+| **Driver & daemon** | Thin C `libfprint` adapter statically links `libelanpress_core.a` (zero crates.io deps, zero exported Rust symbols). `fprintd-elanpress` preserves the standard D-Bus API and adds a signal-only interface (`io.github.ybze.Elanpress.Enrollment1`) that unicasts coverage, direction, and retry hints only to the active claimant. |
+| **Enrollment UI** | Light-mode GTK4 + Cairo app with count-free two-phase guidance (center → four edges). No direct USB permissions or manual template import needed. |
+
+## Quick start (Arch Linux)
+
+For upgrade details, rollback steps, and the legacy direct-USB development path, see [`docs/m4-arch-integration.md`](docs/m4-arch-integration.md) and [`packaging/arch/README.md`](packaging/arch/README.md).
+
+### 1. Build and install the split packages
+
+In a regular Arch shell with `base-devel` and `git` installed (**outside Nix**):
+
+```bash
+cd packaging/arch
+makepkg -si
+```
+
+This builds and installs three matching-version packages in a single transaction:
+
+| Package | Role |
+| --- | --- |
+| `libfprint-elanpress-rust` | Replaces `libfprint` (built with `elanpress` only) |
+| `fprintd-elanpress` | Replaces `fprintd` (daemon, CLI tools, PAM module) with the `Enrollment1` signal extension |
+| `elanpress-enroll-gui` | GTK4 enrollment GUI, desktop entry, and legacy FP3 tools |
+
+Keep password login working and review pacman's replacement prompts before confirming.
+
+### 2. Enroll and verify
+
+```bash
+elanpress-enroll-gui
+```
+
+Pick a finger, click **Enroll**, and authorize when prompted. Scan the center of your fingertip first, then follow the blue highlights around the four edges. Once finished, click **Test Verify**. `fprintd` handles device ownership and stores the template directly.
+
+> **Upgrading with existing prints?** Select the enrolled finger and run **Test Verify** first — existing templates need no migration. Confirming **Replace** lets `fprintd` delete the old print before the new enrollment completes; canceling or failing afterwards will not restore it. Try an unused finger for your first test.
+
+You can also verify from the terminal with stock `fprintd` tools (using `fprintd`'s full finger names):
+
+```bash
+fprintd-verify -f right-middle-finger
+```
+
+Enrollment and verification do not alter PAM. To enable fingerprint authentication for system login or desktop apps, follow your distribution or application documentation.
 
 ## Architecture
 
@@ -61,106 +85,99 @@ This project keeps `elanpress`'s proven no-pre-scan USB transport as the hardwar
 ELAN 04f3:0c4d (USB bulk EP 0x01 / 0x82 / 0x83, no pre-scan)
   │
   ▼
-driver/elanpress/ (thin C libfprint adapter)
-  │  pre-LED calibration · steady burst capture · standard FpPrint v2 ("FP3")
-  │  static link (C ABI v2, 0 leaked symbols)
-  ▼
-crates/elanpress-core/ (pure Rust std, rlib + staticlib)
-  ├─ preprocess.rs   steady-5 fusion, DC-invariant DoG/local norm, contact mask
-  ├─ fft.rs          radix-2 2D FFT
-  ├─ matcher.rs      ±56° BLPOC + full-res phase + tangent/detail + uniqueness
-  ├─ mosaic.rs       two-phase coverage enrollment (Center + 4 edges)
-  ├─ template.rs     EPTPL001 quantized binary codec + IEEE CRC32
-  └─ ffi.rs          cbindgen C ABI v2 (include/elanpress_core.h)
+driver/elanpress/               Thin C libfprint adapter (static link, 0 leaked symbols)
   │
-  └──▶ fprintd-elanpress (device access, authorization and template storage)
-         ├──▶ standard fprintd D-Bus clients
-         └──▶ GTK4 GUI (standard API + unicast Enrollment1 guidance)
+  ▼
+crates/elanpress-core/          Pure-std Rust core (rlib + staticlib, C ABI v2)
+  ├─ preprocess.rs                Steady-5 fusion, DC-invariant DoG/local norm, contact mask
+  ├─ fft.rs                       Radix-2 2D FFT
+  ├─ matcher.rs                   ±56° BLPOC + full-res phase + tangent/detail + uniqueness
+  ├─ mosaic.rs                    Two-phase coverage model (center + 4 cardinal edges)
+  ├─ template.rs                  EPTPL001 binary codec + IEEE CRC32
+  └─ ffi.rs                       cbindgen C ABI v2 (include/elanpress_core.h)
+  │
+  ▼
+fprintd-elanpress               Device access, Polkit authorization, FP3 template storage
+  ├─▶ standard fprintd clients    fprintd-enroll / fprintd-verify / fprintd-list / fprintd-delete
+  └─▶ elanpress-enroll-gui        GTK4 UI (standard API + unicast Enrollment1 guidance)
 ```
 
-Other workspace tools:
-- `crates/elanpress-capture`: isolated raw 14-bit `libusb` probe/collect/inspect CLI (`EPREC001` format, `private/` only).
-- `crates/elanpress-bench`: offline signal diagnostics, matching ablation, and mosaic quantization benchmarks.
+Additional workspace crates:
+- `crates/elanpress-capture` — standalone 14-bit raw `libusb` probe/collect/inspect CLI (`EPREC001`, writes only under `private/`).
+- `crates/elanpress-bench` — offline signal diagnostics, matcher ablations, and template quantization benchmarks.
 
----
+## Hardware & limitations
 
-## Quick Start (Arch Linux)
+- **Tested unit**: Lenovo Xiaoxin Air 14 (Arch Linux), ELAN USB `04f3:0c4d`, FW `0x0187`, `150×52`.
+- **Single device enabled**: only `04f3:0c4d` (`150×52`) is listed in the driver table, and the Arch package builds `libfprint` with `-Ddrivers=elanpress` only, so other fingerprint readers are disabled while it is installed.
+- **Limited validation sample**: offline and live testing were done on one user and one physical sensor. This is not a population-scale FAR evaluation.
+- **Static templates**: post-verification template adaptation is not implemented yet.
 
-See the [Arch guide](docs/m4-arch-integration.md) for upgrade and recovery instructions.
+## Development & isolated testing (Nix)
 
-### 1. Build and install the three local packages
+All development builds and tests run in Nix without installing packages or modifying host services.
 
-From an Arch shell with `base-devel` and `git` installed, **outside Nix**:
+### Guided enrollment tests (`.#m5` shell)
+
+Prepare the two [pinned upstream checkouts](packaging/arch/README.md#pinned-sources-and-offline-build) under `work/elanpress` and `work/fprintd-1.94.5`, then run:
 
 ```bash
-cd packaging/arch
-makepkg -si
+# Full synthetic end-to-end test: virtual sensor, private D-Bus, mock Polkit, GTK + stock CLI
+./scripts/test-m5-nix.sh
+
+# Isolated live-sensor run: real USB device on a private bus, state under private/m5-live/state
+./scripts/run-m5-live-nix.sh
+./scripts/run-m5-live-nix.sh verify -f right-index-finger
 ```
 
-Review the transaction: `libfprint-elanpress-rust` replaces `libfprint`, `fprintd-elanpress` replaces `fprintd` (including the PAM module), and `elanpress-enroll-gui` provides the desktop app. Keep password access available.
+Synthetic probes verify integration and D-Bus contracts, not biometric security.
 
-### 2. Enroll with the guided GUI
-
-```bash
-elanpress-enroll-gui
-```
-
-Select a finger and click **Enroll**. Authorize if prompted. Follow the center and edge guidance, then click **Test Verify**. `fprintd` saves the print directly. You don’t need to change USB permissions, stop the service, or import a template.
-
-**Already enrolled?** Select the same finger and use **Test Verify** first. Confirming **Replace** allows `fprintd` to delete the old print *before* capturing the new one. Cancellation or failure will not restore it. For a first test, use a different, unused finger.
-
-To verify from the command line, run `fprintd-verify -f right-middle-finger` with the finger you enrolled.
-
-Enrollment and verification do not require PAM changes. To use fingerprints for authentication, follow your distribution’s or application’s documentation.
-
----
-
-## Isolated Development & Testing (Nix)
-
-To test guided system enrollment **without installing packages or touching the sensor**, prepare the [two pinned source trees](docs/m5-fprintd.md#verification-boundaries) and run `./scripts/test-m5-nix.sh`. It enters the dedicated `.#m5` shell, uses private D-Bus instances and a temporary store, and drives GTK and the standard CLI against a local fprintd. Synthetic probes test integration, not biometric security.
-
-Other isolated checks:
+### Core, driver, GUI, and packaging checks
 
 ```bash
-# Enter pinned dev environment
+# Enter the pinned development shell
 nix develop
 
-# Core Rust tests, lints, and C FFI smoke test
+# Rust tests, strict clippy, formatting
 cargo test --workspace --offline
 cargo clippy --workspace --all-targets --offline -- -D warnings
 cargo fmt --check
 
-# Isolated libfprint driver build + unit/mocked-USB/ASan tests
+# Isolated libfprint build + unit, mocked-USB, and ASan/UBSan tests
 ./scripts/build-libfprint-isolated.sh
 
-# Isolated GTK4 GUI build + ASan/UBSan tests + headless PNG previews
+# Isolated GTK4 GUI build + ASan/UBSan tests + headless PNG checks
 ./scripts/build-gui-isolated.sh
 
-# Library/GUI staging and legacy FP3 import round trips (no system service)
-./scripts/test-m4-packaging.sh
+# Isolated packaging checks (no install, no sudo)
+./scripts/test-m4-packaging.sh   # Nix staging: library, GUI, legacy FP3 round-trips
+./scripts/test-m5-packaging.sh   # Arch host toolchain: three split .pkg.tar.* archives
 ```
 
 To preview the enrollment GUI animation without hardware:
+
 ```bash
 ./scripts/run-enroll-gui.sh --demo-window
 ```
 
----
-
 ## Documentation
 
-- [`docs/architecture.md`](docs/architecture.md) — system architecture & design decisions
-- [`docs/capture.md`](docs/capture.md) — isolated raw 14-bit frame capture CLI (`EPREC001`)
-- [`docs/m2-offline.md`](docs/m2-offline.md) — raw signal physics & offline matcher evaluation
-- [`docs/m3-mosaic.md`](docs/m3-mosaic.md) — coverage enrollment model & `EPTPL001` codec
-- [`docs/m3-driver.md`](docs/m3-driver.md) — thin C `libfprint` adapter & protocol notes
-- [`docs/m3-gui.md`](docs/m3-gui.md) — GTK4 guided UI & private storage design
-- [`docs/m4-arch-integration.md`](docs/m4-arch-integration.md) — Arch installation, upgrades and recovery
-- [`docs/m5-fprintd.md`](docs/m5-fprintd.md) — guided enrollment protocol, privacy boundary and private-bus tests
+See [`docs/README.md`](docs/README.md) for the full index.
 
----
+| Document | Topic |
+| --- | --- |
+| [`docs/m4-arch-integration.md`](docs/m4-arch-integration.md) | Arch installation, upgrades, guided enrollment, and rollback |
+| [`docs/m5-fprintd.md`](docs/m5-fprintd.md) | `Enrollment1` D-Bus contract, privacy boundary, and private-bus tests |
+| [`packaging/arch/README.md`](packaging/arch/README.md) | Split PKGBUILD layout, pinned sources, finger mappings, and packaging checks |
+| [`docs/architecture.md`](docs/architecture.md) | System architecture and design decisions (中文) |
+| [`docs/m3-mosaic.md`](docs/m3-mosaic.md) | Two-phase coverage enrollment model, `EPTPL001` codec, and C ABI v2 |
+| [`docs/m3-driver.md`](docs/m3-driver.md) | Thin C `libfprint` adapter, calibration sequence, and burst timing |
+| [`docs/m3-gui.md`](docs/m3-gui.md) | GTK4 UI layout, palette, state machine, and private storage |
+| [`docs/m2-offline.md`](docs/m2-offline.md) | Raw signal diagnostics and offline matcher evaluation |
+| [`docs/capture.md`](docs/capture.md) | Standalone 14-bit raw capture CLI and `EPREC001` format |
 
-## Credits & License
+## License & credits
 
-- USB transport foundation based on [`filip-rs/libfprint`](https://github.com/filip-rs/libfprint) (`elanpress` driver by Filip Spanne, commit `157f5d68`) and upstream [`libfprint`](https://gitlab.freedesktop.org/libfprint/libfprint).
-- Project code: **LGPL-2.1-or-later** — see [`LICENSE`](LICENSE). The [fprintd](https://gitlab.freedesktop.org/libfprint/fprintd/-/tree/v1.94.5) daemon and the changes to its GPL sources are **GPL-2.0-or-later**.
+- USB transport foundation adapted from [`filip-rs/libfprint`](https://github.com/filip-rs/libfprint) (`elanpress` driver by Filip Spanne, commit `157f5d68`) and upstream [`libfprint`](https://gitlab.freedesktop.org/libfprint/libfprint).
+- Project code: **LGPL-2.1-or-later** ([`LICENSE`](LICENSE)).
+- Patched [`fprintd`](https://gitlab.freedesktop.org/libfprint/fprintd/-/tree/v1.94.5) sources (`patches/fprintd-1.94.5-elanpress.patch`): **GPL-2.0-or-later**.

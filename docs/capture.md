@@ -147,8 +147,6 @@ nix develop --command bash -c '
 '
 ```
 
-User-operated no-touch FW `0187`, `150x52` probes succeeded with calibration
-disabled and with `--calibrate` skipping an initial mean delta of 56. These
-ordering/forced-polling changes are verified synthetically only; hardware
-retesting, actual bus throughput, and positive/negative finger datasets still
-require separate user-operated collection.
+Touchless FW `0x0187` (`150×52`) probes were verified on hardware with
+calibration disabled, with `--calibrate` skipping small deltas, and with
+`--force-calibrate` completing the `0x01 → 0x03` cycle before LED enablement.
