@@ -29,14 +29,14 @@
 
 Thin-and-light laptops like the Lenovo Xiaoxin Air 14 ship with a narrow ELAN capacitive fingerprint strip (`04f3:0c4d`). On Linux, existing drivers usually leave you stuck between two frustrations:
 
-- **Swipe mode feels awkward** — dragging a finger across a tiny flat button rarely feels natural, and firmware quirks often stall enrollment.
-- **Press drivers miss genuine touches and make enrollment guesswork** — single-frame capture struggles on small pads, and blind terminal prompts never show which part of your finger still needs scanning.
+- **Swipe mode feels awkward** — dragging a finger across a tiny flat button rarely feels natural and fails easily.
+- **Generic press drivers struggle on small pads** — single-frame capture often rejects genuine touches, and terminal prompts never show which part of your finger still needs scanning.
 
 **What this project brings instead:**
 
-- **Press naturally to unlock** — a custom recognition engine built specifically for narrow press pads, tolerating normal pressure changes and finger rotation.
-- **Visual guided enrollment** — green marks what's captured, blue shows which side to tilt toward next, with no distracting tap counters.
-- **Works straight through `fprintd`** — pick a finger, click **Enroll**, and you're done. No USB permission workarounds or manual template imports.
+- **Press naturally to unlock** — a recognition engine built specifically for narrow press pads, tolerating normal pressure changes and finger rotation.
+- **Visual guided enrollment** — green marks captured regions and blue guides you toward each remaining edge until your fingertip is covered.
+- **Native `fprintd` integration** — pick a finger, click **Enroll**, authorize as usual, and your print is saved straight to the system service.
 
 ## Install (Arch Linux)
 
@@ -56,7 +56,7 @@ makepkg -si
 
 This builds and installs three matching packages together (`libfprint-elanpress-rust`, `fprintd-elanpress`, and `elanpress-enroll-gui`), replacing system `libfprint` and `fprintd`. Keep password login available and review pacman's replacement prompts before confirming.
 
-Need upgrade or rollback steps? See the [Arch guide](docs/m4-arch-integration.md) and [Arch packaging README](packaging/arch/README.md).
+For detailed install, upgrade, and rollback steps, see the [Arch guide](docs/m4-arch-integration.md) and [Arch packaging README](packaging/arch/README.md).
 
 ## Enroll & verify
 
@@ -70,7 +70,7 @@ elanpress-enroll-gui
 2. Tap the center of your fingertip a few times, then follow the blue highlight around the four edges.
 3. Click **Test Verify** when finished — or verify from a terminal with `fprintd-verify -f right-middle-finger`.
 
-> **Already have enrolled prints?** Select that finger and run **Test Verify** first — existing templates need no migration. Confirming **Replace** removes the old print before the new scan completes, and canceling won't bring it back. Try an unused finger for your first test.
+> **Replacing an existing print?** Run **Test Verify** first, or try an unused finger for your first test. Confirming **Replace** removes the old print before the new scan completes, and canceling won't restore it.
 
 Enrollment and verification do not modify PAM. Once verification works reliably on your reader, follow your distribution or application documentation to enable fingerprint authentication where you want it.
 
@@ -79,7 +79,7 @@ Enrollment and verification do not modify PAM. Once verification works reliably 
 - **Tested hardware**: Lenovo Xiaoxin Air 14 (Arch Linux), ELAN USB `04f3:0c4d`, FW `0x0187` (`150×52`).
 - **Single-driver build**: only `04f3:0c4d` is enabled in this package; other fingerprint readers are disabled while it is installed.
 - **Validation scope**: tested on a single user and sensor so far — not a population-scale security certification. Test different-finger rejection and suspend/resume on your own hardware.
-- **Static templates**: post-match template learning is not implemented yet.
+- **Static templates**: templates stay fixed after enrollment (no post-match online learning).
 
 ## Developers & documentation
 

@@ -1,6 +1,6 @@
-# Guided system enrollment over fprintd (M5)
+# Guided system enrollment over fprintd
 
-The installed GTK app is a peer of `fprintd-enroll`, not its replacement. Only the daemon opens the sensor, runs the driver, checks Polkit authorization, and stores system prints. No new privileged helper, bus name, writable API or authorization rule is required. The normal flow does not open a local dictionary, export an FP3 file, or request USB permissions.
+The installed GTK app works alongside `fprintd-enroll` over the standard system D-Bus. Only the daemon opens the sensor, runs the driver, checks Polkit authorization, and stores system prints. No extra privileged helper, bus name, writable API, or custom Polkit rule is required.
 
 ## Interface contract
 
@@ -11,7 +11,7 @@ The installed GTK app is a peer of `fprintd-enroll`, not its replacement. Only t
 | `CoverageChanged` | `u accepted`, `y guidance`, `ad sectors` | One complete snapshot after an accepted press, including the last one. Direction travels with the snapshot so a new target cannot be paired with old coverage. |
 | `RetryReasonChanged` | `y guidance`, `s reason` | A recognized driver retry, before its standard retry status. No coverage credit. |
 
-`accepted` is internal telemetry (1–24), not a displayed count. `guidance` is 0 for center, 1–8 clockwise from up, 9 for complete. `sectors` has exactly nine finite values in [0,1] in the same center/clockwise order. Center and four cardinal edges drive the display; diagonals are derived. This represents the engine's credited regions, **not** measured anatomical coverage. The UI never infers them from elapsed time or `num-enroll-stages`.
+`accepted` is internal progress telemetry (1–24). `guidance` is 0 for center, 1–8 clockwise from up, 9 for complete. `sectors` has exactly nine finite values in [0,1] in the same center/clockwise order. Center and four cardinal edges drive the display; diagonals are derived. This represents the engine's credited regions, **not** measured anatomical coverage. The UI derives its display strictly from these snapshots rather than elapsed time or `num-enroll-stages`.
 
 The daemon accepts the driver's coverage-driven `(uuuyddd(ddddddddd))` progress `FpPrint` only, not a serialized template. The retry suffix is mapped to an allowlist: `duplicate`, `low-contact`, `too-short`, `blurry`, `no-overlap`, `other`. Unrecognized telemetry is omitted, leaving standard status reporting intact. There is no arbitrary message, pose, image, grid, feature vector, username, score or template in the new signals. `duplicate` means a repeated patch, whereas the standard terminal `enroll-duplicate` means an already enrolled fingerprint.
 
@@ -27,7 +27,7 @@ The daemon accepts the driver's coverage-driven `(uuuyddd(ddddddddd))` progress 
 4. The server forwards the final coverage snapshot **before** the upstream 100% stage filter. A full snapshot is **not** a successful save. Wait for standard `EnrollStatus("enroll-completed", true)` after persistence; verification uses `VerifyStatus`. A match is a test result, not a credential issued to other applications.
 5. On completion or cancellation, stop the operation and release the claim as applicable, then close the connection. Watch owner loss, connection closure and `ObjectManager.InterfacesRemoved`. No polling or claim while idle. A fresh operation cannot receive callbacks as the previous client.
 
-The isolated project launcher still uses direct libfprint. Installed `--direct` explicitly selects this development path. `--export-fp3` and `--validate-fp3` are local, headless compatibility tools; they do not extract system fingerprints. See the [Arch guide](m4-arch-integration.md) for installation, live acceptance and rollback.
+The isolated project launcher uses direct `libfprint`, and installed `--direct` selects that development path explicitly. `--export-fp3` and `--validate-fp3` are local, headless CLI tools for standalone templates; they do not extract system fingerprints. See the [Arch guide](m4-arch-integration.md) for installation, verification, and rollback.
 
 ## Verification boundaries
 
@@ -71,7 +71,7 @@ From the repository root, as an unprivileged user in an Arch shell:
 ./scripts/test-fprintd-extension.sh   # host libfprint-2 development files, Meson, Polkit, dbus-daemon
 ./scripts/test-fprintd-client.sh      # GIO and dbus-daemon
 ./scripts/build-gui-isolated.sh       # enters the existing offline Nix environment
-./scripts/test-m4-packaging.sh        # Nix staging of library, GUI, legacy bridge
+./scripts/test-m4-packaging.sh        # Nix staging of library, GUI, and FP3 round-trips
 ./scripts/test-m5-packaging.sh        # Arch makepkg, without installation
 ```
 

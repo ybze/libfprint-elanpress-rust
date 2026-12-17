@@ -9,7 +9,7 @@
 ## 使用指南
 
 - [`../README.zh-CN.md`](../README.zh-CN.md) — 项目介绍、安装与图形录入快速开始。
-- [`m4-arch-integration.md`](m4-arch-integration.md) — Arch Linux 安装、升级、系统引导录入、旧版 `--direct` / FP3 开发路径与软件包回退（English）。
+- [`m4-arch-integration.md`](m4-arch-integration.md) — Arch Linux 安装、升级、系统引导录入、可选 `--direct` / FP3 命令行工具与软件包回退（English）。
 - [`../packaging/arch/README.zh-CN.md`](../packaging/arch/README.zh-CN.md) — Arch 三分包 `PKGBUILD` 结构、升级规则、手指编号映射与隔离打包验证。
 
 ## 开发与技术文档

@@ -44,7 +44,7 @@ fprintd-elanpress               设备独占、Polkit 授权、FP3 模板持久�
 | **2D 混合匹配** | 纯 Rust 标准库 radix-2 2D FFT 频带限制相位相关（BLPOC，覆盖 `±56°` 旋转），联合全分辨率对齐相位、沿脊线/跨脊线峰值唯一性、细节与切向导数、`±1 px` 弹性块一致性及重叠面积置信度。固定阈值 `score > 0.70`，12–17 块模板在 4 线程下约 35–62 ms/次。 |
 | **模板编解码** | 紧凑的 `EPTPL001` 二进制格式（`i8` 量化脊线场 + 1-bit 接触掩码，约 8.8 KB/块，17 块约 150 KB），带 IEEE CRC32 校验，封装在标准 `libfprint` `FP3` `FpPrint` 载荷内。 |
 | **驱动与服务** | 零 crates.io 外部依赖（仅用 `std`）；薄 C 驱动静态链接 `libelanpress_core.a` 且零导出 Rust 符号。`fprintd-elanpress` 保留标准 D-Bus API，只为 `elanpress` 设备增加纯信号接口 `io.github.ybze.Elanpress.Enrollment1`，向当前已授权的录入客户端单播覆盖状态、方向和重试原因。 |
-| **图形录入前端** | 浅色 GTK4 + Cairo 界面（`tools/elanpress-enroll-gui/`），无计数两阶段引导（中心 5 份 + 四边各 3 份，共 17 单元）。安装版默认走 `fprintd` 系统总线；隔离开发构建和 `--direct` 直连 `libfprint`。 |
+| **图形录入前端** | 浅色 GTK4 + Cairo 界面（`tools/elanpress-enroll-gui/`），两阶段覆盖引导（中心 5 份 + 四边各 3 份，共 17 单元）。安装版默认走 `fprintd` 系统总线；隔离开发构建和 `--direct` 直连 `libfprint`。 |
 
 ## 隔离开发与测试（Nix）
 
@@ -96,7 +96,7 @@ cargo fmt --check
 ./scripts/test-fprintd-client.sh
 
 # 隔离打包校验（不安装、不使用 sudo）
-./scripts/test-m4-packaging.sh   # Nix 暂存校验：库、GUI 与旧版 FP3 往返检查
+./scripts/test-m4-packaging.sh   # Nix 暂存校验：库、GUI 与 FP3 序列化往返检查
 ./scripts/test-m5-packaging.sh   # Arch 宿主工具链：生成并审计全部 3 个 .pkg.tar.* 分包
 ```
 

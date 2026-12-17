@@ -19,7 +19,7 @@ cd packaging/arch
 makepkg -si
 ```
 
-This builds and installs all three packages in a single `pacman` transaction, replacing system `libfprint` and `fprintd`. No custom install hooks, service enable commands, PAM changes, or relaxed Polkit/udev rules are added.
+This builds and installs all three packages in a single `pacman` transaction, replacing system `libfprint` and `fprintd`. The packages do not modify PAM or system authentication rules.
 
 For enrollment walkthroughs, upgrade cautions, and package rollback, see [`docs/m4-arch-integration.md`](../../docs/m4-arch-integration.md).
 
@@ -31,7 +31,7 @@ All three packages share package-set version **`1.94.10.r2-1`** (`fprintd` upstr
 | --- | --- | --- |
 | `libfprint-elanpress-rust` | `libfprint` with `elanpress` driver only, headers, `pkg-config`, autosuspend `hwdb` | Provides `libfprint=1.94.100`, `libfprint-2.so=2-64`; conflicts with `libfprint` |
 | `fprintd-elanpress` | Patched `fprintd` 1.94.5, CLI tools, `pam_fprintd.so`, systemd/D-Bus/Polkit files, man pages | Provides `fprintd=1.94.5`; conflicts with `fprintd`; requires exact `libfprint-elanpress-rust` |
-| `elanpress-enroll-gui` | GTK4 enrollment GUI, desktop entry, legacy `elanpress-fp3-validate` & `elanpress-fprintd-import` | Requires exact versions of both packages above |
+| `elanpress-enroll-gui` | GTK4 enrollment GUI, desktop entry, optional `elanpress-fp3-validate` & `elanpress-fprintd-import` CLI tools | Requires exact versions of both packages above |
 
 **Upgrading from `v0.1.0` (`1.94.10.r1-1`)**:
 - Always install/upgrade all three packages together (`makepkg -si`) so `pacman` transfers `/usr/bin/elanpress-*` ownership from the old driver package to `elanpress-enroll-gui` cleanly.
@@ -74,7 +74,7 @@ Build rules:
 - Keep `provides=('libfprint=1.94.100' 'libfprint-2.so')` in `PKGBUILD`: `libfprint=1.94.100` preserves compatibility with `v0.1.0`, and `makepkg` derives `libfprint-2.so=2-64` from the ELF64 SONAME.
 - Arch binaries carry zero RPATH/RUNPATH. **Never install Nix staging artifacts on Arch.**
 
-## Installed paths & legacy FP3 tools
+## Installed paths & standalone FP3 tools
 
 Installed system paths:
 - `/usr/lib/fprintd`, `/usr/bin/fprintd-{enroll,verify,list,delete}`, `/usr/lib/security/pam_fprintd.so`
@@ -84,9 +84,9 @@ Installed system paths:
 - `/etc/fprintd.conf` (in `backup` so pacman preserves local edits)
 - `/usr/share/applications/elanpress-enroll-gui.desktop`
 
-Legacy direct-USB / FP3 tools (development compatibility only — normal enrollment uses `fprintd`):
+Optional standalone FP3 CLI tools (for offline template inspection or manual import; normal enrollment uses `elanpress-enroll-gui` over `fprintd`):
 - `elanpress-enroll-gui --export-fp3` / `--validate-fp3` and `elanpress-fp3-validate` run headless with strict driver, device, finger, and byte-exact round-trip checks.
-- Installed local storage uses `${XDG_DATA_HOME:-$HOME/.local/share}/elanpress-enroll-gui/` (`0700` dirs, single-link `0600` files); the GUI refuses root.
+- Direct-mode local template storage uses `${XDG_DATA_HOME:-$HOME/.local/share}/elanpress-enroll-gui/` (`0700` dirs, single-link `0600` files); the GUI refuses root.
 - `elanpress-fprintd-import --user USER --finger NAME --fp3 FILE [--state-dir DIR] [--dry-run]` stops an active `fprintd` before atomic publication into `/var/lib/fprint` (root only); custom `--state-dir` runs unprivileged and offline.
 
 ## Isolated packaging checks
@@ -94,7 +94,7 @@ Legacy direct-USB / FP3 tools (development compatibility only — normal enrollm
 Run from the repository root as an ordinary user (no `sudo`, no install, no host bus or USB access):
 
 ```bash
-./scripts/test-m4-packaging.sh   # Offline Nix: libfprint, GUI, and FP3 bridge checks
+./scripts/test-m4-packaging.sh   # Offline Nix: libfprint, GUI, and FP3 round-trip checks
 ./scripts/test-m5-packaging.sh   # Arch host toolchain: builds and audits all 3 .pkg.tar.* archives
 ```
 

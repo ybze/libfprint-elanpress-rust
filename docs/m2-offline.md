@@ -1,4 +1,4 @@
-# Offline matcher and signal evaluation (M2)
+# Offline matcher and signal evaluation
 
 ## Summary and evaluation boundary
 
@@ -10,10 +10,9 @@ A LOO is 14/15, swapped-gallery A is 14/15, cropped-gallery B is 9/10, and
 full-gallery B is 10/10. Genuine rejects (A14, B24) are kept visible rather than
 hidden by lowering the threshold or excluding presses.
 
-Historical M2-B baseline: fusion preprocessing is **3.119 ms/press**, or **3.307 ms
-including gallery FFT**, versus M2-A's 83.091 ms including FFT. Sequential
-matching is 105.380 ms/probe and four-worker matching is 40.076 ms/probe, versus
-117.152 ms and 46.425 ms. Timing depends on system load.
+Offline benchmark baseline: fusion preprocessing takes **3.119 ms/press**
+(**3.307 ms including gallery FFT**). Sequential matching is 105.380 ms/probe
+and four-worker matching is 40.076 ms/probe. Timing depends on system load.
 
 Numerical-only reports (`0600`): `private/m2-diagnose.txt`, `private/m2-eval.txt`,
 and `private/m2-verification.txt`. The evaluation records every per-probe winner,
@@ -21,14 +20,13 @@ pose, overlap, coarse and aligned phase evidence, fine-detail/tangent correlatio
 local inflation, and component ablations. No biometric images or templates are
 exported.
 
-## Current ±56° rotation regression
+## ±56° rotation regression
 
-The current matcher expands the coarse rotation sweep to **−56..56° by 8°
-(15 angles)**, with adjacent `±4°` samples around the top coarse angles and
-unchanged `0.5°` hierarchical refinement. No weights, contact/overlap/detail/uniqueness,
-or anti-impostor checks change; matching remains **strict `score > 0.70`**.
-Synthetic **+50° and −50°** fingerprints match above `0.70`; mismatched/mirrored
-patterns stay below `0.55` in the regression test.
+The matcher sweeps coarse rotations across **−56..56° by 8° (15 angles)**, with
+adjacent `±4°` samples around the top coarse angles and `0.5°` hierarchical
+refinement, at **strict `score > 0.70`**. Synthetic **+50° and −50°**
+fingerprints match above `0.70`; mismatched/mirrored patterns stay below `0.55`
+in the regression test.
 
 Rerun results (`private/m2-eval.txt`, `0600`), both nearest-200 ms and steady-5 fusion:
 
@@ -53,8 +51,9 @@ maximum 86.218 ms (MirrorB). Historical A enrollment correctly remains partial
 at 11 accepted / 65%; synthetic public feeds demonstrate 17-unit completion and
 cap 24 has a separate regression. See [`m3-mosaic.md`](m3-mosaic.md).
 
-The sections/tables below retain the historical M2-B ablation baseline; use the
-current private report and this section for the widened search's exact metrics.
+The detailed component-ablation and pairwise tables below record the initial
+ablation baseline (`±28°` sweep); see the section above and `private/m2-eval.txt`
+for exact metrics with the current `±56°` sweep.
 
 ## Reproduction and protocol
 
@@ -91,7 +90,7 @@ The original dataset is private and is not distributed.
 
 ## Fast steady-frame selection (`preprocess.rs`)
 
-The selector no longer calls ridge extraction on every frame. It makes cheap raw
+To avoid running ridge extraction on every frame, the selector makes cheap raw
 passes: tile-averaged two-pixel second-difference energy estimates activity and
 contact, invariant to a constant DC offset and suppressing slow shading. A tile
 needs >=4 valid samples and energy >80^2 ADC^2. Samples are every two pixels in
@@ -123,10 +122,10 @@ three peaks/angle and four distinct pose basins are retained. Refinement reaches
 at each resolution. Two best refined candidates undergo verification; exact
 repeated poses are not recomputed.
 
-Verification still requires >=1800 overlapping pixels, >=35% of the smaller
-contact mask and >=6 supported 16x16 blocks (>=112 pixels/block). Warp and global
-NCC/orientation accumulation now share a pass. Local shifts are **+/-1px**, not
-+/-2, with the existing squared displacement penalty and adjacent-block coherence.
+Verification requires >=1800 overlapping pixels, >=35% of the smaller contact
+mask, and >=6 supported 16x16 blocks (>=112 pixels/block). Warp and global
+NCC/orientation accumulation share a single pass. Local shifts are bounded to
+**+/-1px** with a squared displacement penalty and adjacent-block coherence.
 A single bilinearly interpolated displacement field, chosen by these ridge
 blocks, applies to every detail channel. There is no independent frequency/detail
 shift search and no discontinuous per-tile image stitching. Both local NCC and
@@ -163,8 +162,8 @@ shift search and no discontinuous per-tile image stitching. Both local NCC and
    eight 8x8 ridge-scale neighborhoods as an engineering uncertainty scale. It
    is not a claim that pixels/neighborhoods are statistically independent.
 
-With positive NCCs, tight-local baseline `B` retains the M2-A weighted NCC,
-strong-block, orientation and displacement-coherence formula. Define:
+With positive NCCs, tight-local baseline `B` combines weighted local NCC,
+strong-block fraction, orientation consistency, and displacement coherence. Define:
 
 ```text
 P = min(clamp(aligned_amplitude / (0.5*pi*(0.33^2-0.08^2))), clamp(aligned_PSR/8))
@@ -220,11 +219,12 @@ helps the combination but can make things worse alone. Uniqueness and area
 increase caution/margin, without independently eliminating mirrors. None is
 presented as a universal discriminator or a free genuine-acceptance improvement.
 
-`compare_at_pose` also audits the **frozen M2-A C31/B17 pose** (-48.5,26.5,-34.5)
-without candidate search. Fusion still has overlap=1846, global NCC=0.730907,
-local=0.849927, full-res phase amplitude=0.151952 and PSR=35.546, yet scores
-**0.538514018**, versus M2-A 0.785934627. The verifier therefore rejects the old
-failure even if search proposes it again; this is not merely search avoidance.
+`compare_at_pose` also audits a known high-overlap impostor pose (`C31`/`B17`
+at `-48.5, 26.5, -34.5`) without candidate search. Fusion still has
+overlap=1846, global NCC=0.730907, local=0.849927, full-res phase
+amplitude=0.151952 and PSR=35.546, yet the combined score is **0.538514018**
+(rejected below `0.70`). The verifier therefore rejects this pose directly
+rather than relying on search avoidance.
 The fixed-frame ablation fails support at that frozen fusion-specific pose.
 
 ## Exact gallery results and safety limits
@@ -244,18 +244,18 @@ Threshold is strictly >0.70. Values below are not rounded before classification.
 
 A14 is rejected in both full-gallery experiments; B24 is rejected against the
 cropped gallery. No press is removed from these denominators. For required A
-verification, empirical0FAR TAR is now 24/25, not M2-A fusion's 25/25. Pooled
+verification, empirical0FAR TAR is 24/25. Pooled
 A-gallery AUC/EER are 0.988/0.04 (200ms), 0.980/0.04 (fusion). Swapped AUC/EER
 remain 0.993333/0.066667 for both. B-vs-A and cropped B-vs-C AUC=1/EER=0, but that
 does **not** imply all genuine pass at the fixed threshold.
 
-Fusion B-vs-C gap widens **0.276851177 -> 0.331376135**. B-vs-mirror gap widens
-**0.057927370 -> 0.200792730**. Among accepted A-gallery genuine probes, the
-minimum rises **0.701559603 -> 0.756253898**; the largest fusion negative across
-all real/synthetic stress sets is 0.631326079, leaving 0.124927819 accepted-score
-separation. This is **conditional on acceptance**. The all-genuine A gap becomes
+For fusion, the B-vs-C gap is **0.331376135** and the B-vs-mirror gap is
+**0.200792730**. Among accepted A-gallery genuine probes, the minimum score is
+**0.756253898**; the largest fusion negative across all real/synthetic stress
+sets is 0.631326079, leaving 0.124927819 accepted-score separation. This is
+**conditional on acceptance**. Because A14 is rejected, the all-genuine A gap is
 negative: the universal safety-margin objective has **not** been achieved.
-This is a security/usability tradeoff, not a claim of complete M2-B success.
+This is a security/usability tradeoff rather than an established universal margin.
 
 ### Synthetic negatives against full A
 
@@ -268,10 +268,10 @@ This is a security/usability tradeoff, not a claim of complete M2-B success.
 | Fusion vertical flip | 0.204820126 | 0.268640876 | 0.452430576 | 0 | 0.379688233 |
 | Fusion rotate 180 | 0.245377541 | 0.323403090 | 0.402116060 | 0 | 0.430002749 |
 
-M2-A fusion mirror max was 0.832487285, with 7/10 accepts; swapped real C max
-was 0.785934627, with 1/10 accepts. Their M2-B maxima are 0.631326079 and
-0.561505377, both 0/10. Synthetic transformations are not independent fingers
-and must never be pooled into an operational population FAR estimate.
+With the combined 2D verifier, fusion horizontal mirror max is 0.631326079 and
+swapped real C max is 0.561505377, both 0/10 at `> 0.70`. Synthetic
+transformations are not independent fingers and must never be pooled into an
+operational population FAR estimate.
 
 C genuine LOO is still poor: 200ms min/median/p90/max =
 0 / 0 / 0.342959732 / 0.856261849; fusion =
@@ -280,7 +280,7 @@ are 0/0/3 (200ms), 0/0/2 (fusion). Additional zero scores can fail pose/block
 support or have no positive 2D evidence. C is not merely unusable negative data:
 some C pairs match strongly, while low common coverage harms genuine utility.
 
-## Pairwise results (all M2-A experiments retained)
+## Pairwise results (baseline ablation)
 
 | Capture / pair (count) | min | lower median | p90 | max |
 |---|---:|---:|---:|---:|
@@ -298,7 +298,7 @@ TAR@empirical0FAR=91/255, TAR/FAR@0.70=82/255 and 0/250. Fusion AUC=0.915851,
 EER=0.164000, TAR@empirical0FAR=89/255, TAR/FAR@0.70=84/255 and 0/250.
 There is still **no pairwise score gap**; many genuine patches lack sufficient
 common distinctive contact. Fusion improves some template-level margins but is
-not universally better than fixed-time capture or M2-A pair discrimination.
+not universally better than fixed-time capture for pairwise discrimination.
 Every original AA-vs-AC, AB-vs-AC, AB-vs-BC and pooled ROC is in the report.
 
 ## Raw signal diagnosis
@@ -327,10 +327,10 @@ statistics; it is not the production fusion preprocessing timing path.
 
 ## Latency, determinism and verification
 
-| Capture | M2-A prep incl. FFT | M2-B prep incl. FFT | preprocessing only | sequential ms/probe | four-worker ms/probe |
-|---|---:|---:|---:|---:|---:|
-| 200ms | 3.195 | 2.998 | 2.822 | 95.947 (was 121.540) | 37.125 (was 47.657) |
-| Fusion | 83.091 | 3.307 | 3.119 | 105.380 (was 117.152) | 40.076 (was 46.425) |
+| Capture | Prep incl. FFT (ms) | Preprocessing only (ms) | Sequential (ms/probe) | Four-worker (ms/probe) |
+|---|---:|---:|---:|---:|
+| 200ms | 2.998 | 2.822 | 95.947 | 37.125 |
+| Fusion | 3.307 | 3.119 | 105.380 | 40.076 |
 
 Fusion raw selection+averaging is 0.246ms, ridge extraction 2.873ms. Four-worker
 A/B/C means are 43.387 / 46.366 / 28.820ms; maximum=59.6832ms, median=41.59108ms.

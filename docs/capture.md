@@ -1,4 +1,4 @@
-# M1: isolated raw press capture
+# Isolated raw press capture (`elanpress-capture`)
 
 `elanpress-capture` uses only Rust `std`, the local `elanpress-core` crate and
 system/Nix `libusb-1.0`. No libfprint, fprintd, PAM, kernel-driver detachment,

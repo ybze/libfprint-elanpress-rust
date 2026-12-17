@@ -44,7 +44,7 @@ Additional workspace crates:
 | **2D hybrid matcher** | Pure-`std` Rust radix-2 2D FFT Band-Limited Phase-Only Correlation (BLPOC) across `±56°`, verified with full-resolution aligned phase correlation, along-/cross-ridge peak uniqueness, fine-detail and tangent-derivative correlation, `±1 px` elastic block consistency, and overlap-area confidence. Fixed operating threshold `score > 0.70`; ~35–62 ms/probe on 4 threads for 12–17 patches. |
 | **Templates** | Compact `EPTPL001` binary format (`i8` quantized ridge fields + 1-bit contact masks, ~8.8 KB/patch, ~150 KB for 17 patches) with IEEE CRC32, carried inside standard `libfprint` `FP3` `FpPrint` payloads. |
 | **Driver & daemon** | Zero external crates.io dependencies (`std` only); thin C adapter statically links `libelanpress_core.a` with zero exported Rust symbols. `fprintd-elanpress` keeps the standard D-Bus API intact and adds a signal-only interface (`io.github.ybze.Elanpress.Enrollment1`) that unicasts live coverage, direction, and retry hints only to the active claimant. |
-| **Enrollment UI** | Light-mode GTK4 + Cairo app (`tools/elanpress-enroll-gui/`) with count-free two-phase guidance (5 center credits + 3 per cardinal edge, 17 units total). Installed builds default to `fprintd` over D-Bus; isolated dev builds and `--direct` use direct `libfprint`. |
+| **Enrollment UI** | Light-mode GTK4 + Cairo app (`tools/elanpress-enroll-gui/`) with two-phase visual coverage guidance (5 center credits + 3 per cardinal edge, 17 units total). Installed builds use `fprintd` over D-Bus; isolated dev builds and `--direct` use direct `libfprint`. |
 
 ## Isolated development & testing (Nix)
 
@@ -96,7 +96,7 @@ cargo fmt --check
 ./scripts/test-fprintd-client.sh
 
 # Isolated packaging checks (no install, no sudo)
-./scripts/test-m4-packaging.sh   # Nix staging: library, GUI, legacy FP3 round-trips
+./scripts/test-m4-packaging.sh   # Nix staging: library, GUI, FP3 serialization round-trips
 ./scripts/test-m5-packaging.sh   # Arch host toolchain: builds and audits all 3 .pkg.tar.* archives
 ```
 

@@ -1,4 +1,4 @@
-# Coverage enrollment engine, EPTPL001 codec, and C ABI v2 (M3)
+# Coverage enrollment engine, EPTPL001 codec, and C ABI v2
 
 ## Summary
 
@@ -52,16 +52,14 @@ spectra. `FingerTemplate` retains the prepared gallery for subsequent verifies.
 
 ### Codec-stable matcher geometry
 
-Simply rounding storage changed discrete pose/local-shift/offpeak sampling choices,
-producing score jumps despite unchanged decisions. The shared matcher now derives
-**geometry only** from an idempotent codec-canonical field: coarse FFT proposals,
-rigid refinement, the single shared +/-1px displacement field and directional
-sampling use the same geometry before/after serialization. The original f32 image
-is retained for actual NCC, local evidence, phase, fine/tangent detail and area
-scoring; original orientation still supplies orientation consistency. Decoded
-orientation is reconstructed rather than saved. This is not a benchmark comparing
-two already-quantized identity galleries, nor a claim of historical M2 bit identity.
-No weights, support gates, detail channels or acceptance thresholds were removed.
+Naive storage rounding can shift discrete pose, local-shift, and off-peak
+sampling decisions. To keep scores consistent before and after serialization,
+the shared matcher derives **geometry only** from an idempotent codec-canonical
+field: coarse FFT proposals, rigid refinement, the single shared +/-1px
+displacement field, and directional sampling use the exact same geometry before
+and after serialization. The original f32 image is retained for NCC, local
+evidence, phase, fine/tangent detail, and area scoring; decoded templates
+reconstruct orientation on load rather than storing orientation arrays.
 
 Broader M2 regression (`private/m2-eval.txt`, `0600`) reran **both** frame
 ablations, swapped/cropped galleries and all transforms with the wider search.
@@ -72,7 +70,7 @@ ablations still false-accept and are never used for authorization.
 
 ## Windows Hello five-region enrollment (`mosaic.rs`)
 
-`ProcessedFrame` aliases `RidgeImage`; `process_record`/`feed_raw_sequence` share steady-five-frame fusion. Quality floors remain **1800 pixels AND contact >=0.23, coherence >=0.50, contrast >=80**. Clarity remains diagnostic. Only the matcher rotation range changes; security threshold and all anti-impostor checks are untouched.
+`ProcessedFrame` aliases `RidgeImage`; `process_record` and `feed_raw_sequence` share steady-five-frame fusion. Quality floors are **1800 pixels AND contact >=0.23, coherence >=0.50, contrast >=80** (clarity is diagnostic). Verification uses **strict `score > 0.70`** across `±56°`.
 
 The five regions match Microsoft's `WINBIO_EXTENDED_ENROLLMENT_STATUS.Fingerprint` fields: **Center, TopEdge, RightEdge, BottomEdge, LeftEdge**. The scan quotas/guidance here are our policy, not a claim about Microsoft's internal enrollment algorithm.
 
@@ -88,7 +86,7 @@ The 80×48, 4px/cell heatmap retains saturating contact counts but **does not de
 | Bottom | 5 (S) | 3: 0 / .333 / .667 / 1 |
 | Left | 7 (W) | 3: 0 / .333 / .667 / 1 |
 
-Diagonal slots 2/4/6/8 are **min(adjacent cardinals)**, not independent scans or percentage weights. Nine-float ABI/GVariant is unchanged. The GUI shows no numerical counts or percentages; internal full-region checks use only the five real slots at `>= 0.99`.
+Diagonal slots 2/4/6/8 are **min(adjacent cardinals)**, not independent scans or percentage weights. Internal full-region checks use only the five real slots at `>= 0.99`.
 
 - **Phase 1:** until Center has five units, credit Center regardless of connectivity/pose. `RetryMoveFinger` only when **`patches >= 2` AND connected AND `score > 0.90` AND `novel < 0.03` AND `min_angle < 6°` AND `min_distance < 6 px`**. Natural variation is deliberately forgiving.
 - **Phase 2:** before crediting any edge, reject **connected AND `score > 0.82` AND `min_distance < 18 px` AND `min_angle < 12°`**, including re-pressing an enrolled center. Novelty is irrelevant to this gate: fresh projected support must not hide a near-duplicate. Retry leaves gallery/grid/fills unchanged.
@@ -96,12 +94,12 @@ Diagonal slots 2/4/6/8 are **min(adjacent cardinals)**, not independent scans or
 - Otherwise credit the **currently guided unfinished cardinal**; an accepted press always advances exactly one real unit. Angle changes, low scores, and already-full landed regions must not silently stall progress.
 - Center guidance until full; then least-filled cardinal, stable ties **Right, Left, Top, Bottom**, three symmetric depth passes. No diagonal coverage guidance. Legacy fixed-target mode retains its old duplicate gate and four-center cues.
 - Disconnected nominal placements are only UI hints: Center `(0, 0)`, Top/Bottom `(0, ±42)`, Right/Left `(±75, 0)`, second-edge coordinates `× 1.4`. A compact `32×16 px` elliptical hint is stamped; connected contacts retain their real full projection. A separate full projected support grid measures novelty.
-- Earlier live testing with the old 12-patch novelty-dependent retry gate could still award edge credit to strong near-repeats (`score ~0.88–0.93`). The Phase 2 distance/angle gate blocks these regardless of novelty while allowing real shifts. Scores alone do not establish anatomical location.
+- Evaluating distance and angle independently of novelty prevents strong near-repeats (`score ~0.88–0.93`) from receiving edge credit even when they project onto new canvas area. Scores alone do not establish anatomical location.
 
 Completion requires **center 5 AND each cardinal 3**, or **24 accepted patches**. Normal progression finishes with **17 accepted presses (5 + 3 + 3 + 3 + 3)**; retries do not count, and completed feeds are immutable. The cap is defensive and not normally reachable through public feeds with guaranteed unit credit. Tests simulate deficient internal credits to exercise it.
 
 Rust/driver/GUI percentage is **`round(100 * (5 * Center + 3 * (Top + Right + Bottom + Left)) / 17)`**, capped at 99 until `Completed` and 100 afterwards. `snapshot.progress` stays raw grid occupancy. Cap completion never fabricates region fills; the GUI warns if any remain dim.
-These remain **guided scan credits, not proof of anatomical coverage**. Fallback credits trust compliance with the cue. Historical unguided A now truthfully remains partial; synthetic completion proves progression only, not real four-edge capture or improved live-edge TAR. A fresh guided study is still necessary.
+These remain **guided scan credits, not proof of anatomical coverage**. Fallback credits trust compliance with the cue. Unguided dataset A remains partial (11/17 units); synthetic completion verifies progression only, not real four-edge capture or live-edge TAR.
 
 Enrollment trusts quality, **not identity**: the same finger must be presented throughout a trusted enrollment. Verification still compares all stored patches without a geometric score bonus. Guided disconnected coverage is illustrative, not a calibrated reconstruction.
 
@@ -114,18 +112,17 @@ There is no multi-patch score boost or lower-threshold acceptance.
 
 ## C ABI v2
 
-`ffi.rs` and generated `include/elanpress_core.h` preserve all four M0 symbols,
-signatures, defined-input semantics and status values (OK=0, INVALID_ARG=1).
-Pre-slice alignment/length checks additionally reject invalid M0 inputs safely.
-ABI version 2 advertises nine new functions: enrollment new/feed/export/free,
-template decode/count/verify/free, and exported-buffer free. Reports and enums use
+`ffi.rs` and generated `include/elanpress_core.h` export the four base frame/touch
+helpers plus nine enrollment/template functions (enrollment new/feed/export/free,
+template decode/count/verify/free, and exported-buffer free) under ABI version 2
+(`OK=0`, `INVALID_ARG=1`). Reports and enums use
 `repr(C)`; handles are opaque. Guidance enum values are 0..9 in the requested
 order; enrollment outcomes are Accepted=0, Completed=1, RetryQuality=2,
 RetryNeedOverlap=3, RetryMoveFinger=4.
 
 - Frames are concatenated **row-major** u16 ADC frames, count 1..256, 7800 pixels
   each; timestamps are count nondecreasing u32 milliseconds since press onset.
-  Use M0 rotation first if input is still ELAN column-major wire bytes.
+  Rotate column-major ELAN wire bytes to row-major first using the base frame helper.
 - Optional background: NULL or 7800 u16. Optional grid: NULL or >=3840 writable
   bytes; invalid capacity is rejected **before consuming the press**.
 - Callers must supply live, aligned, correctly sized allocations and obey the

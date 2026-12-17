@@ -19,7 +19,7 @@ cd packaging/arch
 makepkg -si
 ```
 
-该命令会在一次 `pacman` 事务中编译并安装三个配套包，替换系统原有的 `libfprint` 与 `fprintd`。打包脚本不附带自定义 install hook、服务启停命令、PAM 修改或放宽权限的 Polkit/udev 规则。
+该命令会在一次 `pacman` 事务中编译并安装三个配套包，替换系统原有的 `libfprint` 与 `fprintd`。软件包不会改动 PAM 或系统授权规则。
 
 引导录入、升级注意事项与软件包回退步骤见 [`docs/m4-arch-integration.md`](../../docs/m4-arch-integration.md)。
 
@@ -31,7 +31,7 @@ makepkg -si
 | --- | --- | --- |
 | `libfprint-elanpress-rust` | 仅启用 `elanpress` 驱动的 `libfprint`、头文件、`pkg-config`、autosuspend `hwdb` | 提供 `libfprint=1.94.100`、`libfprint-2.so=2-64`；与 `libfprint` 冲突 |
 | `fprintd-elanpress` | 带引导扩展的 `fprintd` 1.94.5、命令行工具、`pam_fprintd.so`、systemd/D-Bus/Polkit 文件与手册页 | 提供 `fprintd=1.94.5`；与 `fprintd` 冲突；严格依赖同版本 `libfprint-elanpress-rust` |
-| `elanpress-enroll-gui` | GTK4 录入界面、桌面入口、旧版 `elanpress-fp3-validate` 与 `elanpress-fprintd-import` | 严格依赖上述两个同版本软件包 |
+| `elanpress-enroll-gui` | GTK4 录入界面、桌面入口、可选的 `elanpress-fp3-validate` 与 `elanpress-fprintd-import` 命令行工具 | 严格依赖上述两个同版本软件包 |
 
 **从 `v0.1.0`（`1.94.10.r1-1`）升级**：
 - 必须同时安装/升级全部三个包（`makepkg -si` 会自动合并到同一次事务），以便 `pacman` 平滑转移 `/usr/bin/elanpress-*` 的文件归属。
@@ -74,7 +74,7 @@ makepkg -si
 - `PKGBUILD` 保留 `provides=('libfprint=1.94.100' 'libfprint-2.so')` 以延续 `v0.1.0` 的版本兼容，`makepkg` 会根据 ELF64 SONAME 自动推导 `libfprint-2.so=2-64`。
 - Arch 产出的 ELF 文件无任何 RPATH/RUNPATH。**切勿将 Nix 暂存测试产物安装到 Arch 宿主机。**
 
-## 安装路径与旧版 FP3 工具
+## 安装路径与独立 FP3 工具
 
 系统安装路径：
 - `/usr/lib/fprintd`、`/usr/bin/fprintd-{enroll,verify,list,delete}`、`/usr/lib/security/pam_fprintd.so`
@@ -84,9 +84,9 @@ makepkg -si
 - `/etc/fprintd.conf`（列入 `backup`，升级时保留本地修改）
 - `/usr/share/applications/elanpress-enroll-gui.desktop`
 
-旧版直连 / FP3 工具（仅供开发兼容，日常录入请直接走 `fprintd`）：
+可选的独立 FP3 命令行工具（用于离线校验或手动导入；日常录入请直接使用 `elanpress-enroll-gui` 经 `fprintd` 保存）：
 - `elanpress-enroll-gui --export-fp3` / `--validate-fp3` 与 `elanpress-fp3-validate` 无头运行，严格校验驱动、设备、手指与序列化逐字节往返一致性。
-- 安装版直连字典位于 `${XDG_DATA_HOME:-$HOME/.local/share}/elanpress-enroll-gui/`（目录 `0700`、单硬链接文件 `0600`），GUI 拒绝以 root 运行。
+- 直连模式的本地模板文件位于 `${XDG_DATA_HOME:-$HOME/.local/share}/elanpress-enroll-gui/`（目录 `0700`、单硬链接文件 `0600`），GUI 拒绝以 root 运行。
 - `elanpress-fprintd-import --user USER --finger NAME --fp3 FILE [--state-dir DIR] [--dry-run]` 写入 `/var/lib/fprint` 前会先停止正在运行的 `fprintd`（需 root）；指定 `--state-dir` 时仅允许普通用户离线运行。
 
 ## 隔离打包验证
@@ -94,7 +94,7 @@ makepkg -si
 在仓库根目录以普通用户执行（无需 `sudo`，不安装系统包，不访问宿主机总线或 USB 硬件）：
 
 ```bash
-./scripts/test-m4-packaging.sh   # 离线 Nix：校验 libfprint、GUI 与 FP3 桥接工具
+./scripts/test-m4-packaging.sh   # 离线 Nix：校验 libfprint、GUI 与 FP3 往返检查
 ./scripts/test-m5-packaging.sh   # Arch 宿主工具链：构建并审计全部 3 个 .pkg.tar.* 归档
 ```
 

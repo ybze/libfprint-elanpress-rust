@@ -6,7 +6,7 @@
 
 本机 `04f3:0c4d` / 协议读取FW `0x0187` / `150×52`。MR !530 加局部修补后仍有未明 pre-scan 状态；一次校准通过后首次 pre-scan 立即返回 `0xcc`，并非权限故障。不再继续逐个扩展未知码重试。
 
-此前“filip-rs/elanpress仅适配0c6e”的排除不完整。[该仓库PR #16](https://github.com/filip-rs/libfprint/pull/16) 已合并对**同USB ID、同FW0187、同150×52**的支持，作者报告12阶段录入及验证通过。这只是他机证据，不保证本机可靠性或误识率。
+虽然 `filip-rs/elanpress` 最初多用于 `0c6e` 机型，但 [PR #16](https://github.com/filip-rs/libfprint/pull/16) 已合并对**同 USB ID（`04f3:0c4d`）、同 FW `0x0187`、同 `150×52`** 传感器的支持，作者报告 12 阶段录入及验证通过。这是他机证据，不代表本机可靠性或误识率。
 
 固定源码：`https://github.com/filip-rs/libfprint`，`elanpress`分支提交`157f5d68a5a9abe610a0841165fcd814ba4c3b3d`。本地`work/elanpress/`，源码未改。
 
@@ -27,7 +27,7 @@
 - 同指验证：7 次均 `NO MATCH!`，得分顺序 3、5、0、0、3、8、9，阈值 12；每次均采到图像和特征，没有协议失败或质量重试，6 次轮间 clear。正确指 0/7 通过，均为误拒。没有错误指数据；休眠恢复和安全误识率仍未知。
 - 诊断脚本的两后端选择、12/15阶段结果解析、自动取消、临时图像删除及保留旧模板已用假程序回归；不是实机按压证据。
 
-## 完整录入与验证入口（误拒未解决，暂不盲目重录）
+## 完整录入与验证复现命令
 
 完整入口已支持显式`--backend elanpress`，固定使用`work/elanpress/build`及`elanpress`驱动，数据在`private/elanpress/`（0700、umask077），不与旧`private/test-storage.variant`混用，不影响fprintd/PAM。用假例程测试两后端、录入/验证复用各自模板、stdin、权限、日志、参数和退出码，4项回归通过；这不是实机完整录入/匹配通过。
 
@@ -35,7 +35,7 @@
 bash scripts/fingerprint-test.sh enroll --backend elanpress
 ```
 
-- 选择`7`（右中指）并回车，后续一直使用右中指；这版不会问更新模板，不用输入`n`。
+- 选择 `7`（右中指）并回车，后续一直使用右中指；该驱动的示例录入不会弹出更新模板确认。
 - 开始先离开，看到`captured background frame`再按约0.5秒。每次阶段通过后抬起，等`sensor clear, ready for the next press`再按；各次稍变落点，不滑动，也别一直按住。
 - 录入需12个通过阶段，等程序正常结束；模板应保存在`private/elanpress/test-storage.variant`。重新录入同一编号会覆盖此隔离目录内该指模板；失败时不要自行把部分阶段当作完整模板。
 - 日志保存在 `private/elanpress/enroll-*.log`；若录入报错，应先检查日志，不继续验证不存在或旧的模板。

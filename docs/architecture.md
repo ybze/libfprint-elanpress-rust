@@ -63,8 +63,7 @@
 
 ## 3. 开发与隔离环境（Nix）
 
-- 根目录提供 `flake.nix`（`nix develop`）统一管理前期编译、离线评测与测试依赖：`meson`、`ninja`、`pkg-config`、`glib`、`libgusb`、`rustc`/`cargo`、`cbindgen`、`python3` 及科学计算库。
-- 替代此前手动解包 Arch 软件包到 `work/deps/` 的临时方式，确保编译和测试完全可复现、与宿主 `/usr` 隔离。
+- 根目录提供 `flake.nix`（`nix develop`）统一管理编译、离线评测与测试依赖（`meson`、`ninja`、`pkg-config`、`glib`、`libgusb`、`rustc`/`cargo`、`cbindgen`、`python3` 及科学计算库），确保构建与测试可复现且与宿主 `/usr` 隔离。
 - 隔离测试不改宿主机系统库与认证配置；实机测试只对目标 USB 节点临时授权，不以 `sudo` 运行整个测试程序。
 
 ## 4. 演进里程碑
@@ -74,9 +73,9 @@
 | **M0 环境与骨架** | `flake.nix`、`nix develop`、Rust 核心 crate 与 C FFI 骨架 | `nix develop` 一键进入，`cargo test` 与 `work/elanpress` 离线编译通过 |
 | **M1 原始帧采集** | 隔离 14-bit 原始帧采集工具 `elanpress-capture`（`EPREC001`，数据仅存 `private/`） | 支持无按压探测、按压连拍及校准对比，权限严格限制为 `0700`/`0600` |
 | **M2 Rust 核心引擎** | 预处理、质量门控、小窗口 2D 混合匹配与离线基准 `elanpress-bench` | 稳态 5 帧融合 + `±56°` BLPOC/细节校验；开发集真/假与镜像反例全分离，保留严格 `score > 0.70` |
-| **M3 驱动与图形界面** | `libfprint` 薄 C 壳、`EPTPL001` 模板与 GTK4 浅色引导前端 | 两阶段无计数覆盖录入，零导出 Rust 符号，ASan/UBSan 与实机录入验证跑通 |
+| **M3 驱动与图形界面** | `libfprint` 薄 C 壳、`EPTPL001` 模板与 GTK4 浅色引导前端 | 两阶段覆盖录入，零导出 Rust 符号，ASan/UBSan 与实机录入验证跑通 |
 | **M4 Arch 打包与桥接** | 本地 Arch `PKGBUILD`、FP3 校验与导入工具 | 导出模板可通过标准 `fprintd` 客户端验证，支持软件包回退 |
-| **M5 系统图形录入** | `fprintd-elanpress` 引导扩展、GIO 异步客户端、Arch 三分包 | 私有总线验证单播隔离与状态机；支持免 ACL、免导入的系统录入并保护既有模板 |
+| **M5 系统图形录入** | `fprintd-elanpress` 引导扩展、GIO 异步客户端、Arch 三分包 | 私有总线验证单播引导与状态机；通过 `fprintd` 原生授权持久化模板并默认保护既有指纹 |
 
 ## 5. 安全与隐私红线
 

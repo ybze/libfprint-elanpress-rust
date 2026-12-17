@@ -1,4 +1,4 @@
-# GTK4 guided enrollment UI (M3 / M5)
+# GTK4 guided enrollment UI
 
 Native light-mode C/GTK4/Cairo enrollment app. Installed builds talk to
 `fprintd-elanpress` over the system D-Bus (see [m5-fprintd.md](m5-fprintd.md));
@@ -37,11 +37,11 @@ real biometric screenshots, frames, templates, and logs must remain inside it.
 ## Light desktop design
 
 Window content defaults to **520×560**: a 504 px canvas and a 56 px white footer
-with an `#E5E7EB` top hairline. One unified `#F9FAFB` surface — no outer card,
-dark oval, heatmap wash, dashed border, or bloom. Centered 440 px header: 22 px
-bold title at `y = 28`, 14 px secondary subtitle at `y = 62` (up to two lines).
-Titles reflect preparing, first touch, repeat touch, edge phase, retry reason,
-and verify result.
+with an `#E5E7EB` top hairline. One unified `#F9FAFB` light surface with centered
+typography and high-contrast ridge states. Centered 440 px header: 22 px bold
+title at `y = 28`, 14 px secondary subtitle at `y = 62` (up to two lines). Titles
+reflect preparing, first touch, repeat touch, edge phase, retry reason, and
+verify result.
 
 The hero at **(260, 248)** draws eleven smooth, tangent-continuous 3 px cubic
 ridge loops with subtly asymmetric arches, rounded bases, and three short outer
@@ -78,12 +78,13 @@ Footer: in installed `fprintd` mode, a ten-finger selector sits on the left with
 **Enroll**, **Test Verify**, and **Close** on the right. In isolated direct mode,
 muted 12 px `<finger_name> · Isolated test` sits on the left with **Re-enroll**,
 blue **Test Verify**, and **Close** on the right (8 px spacing, 6 px corners,
-native light hover states). Close cancels any active operation. There are **no
-scan, area, step, or retry counters or percentages anywhere in the UI**.
+native light hover states). Close cancels any active operation. Progress is
+communicated visually through the illuminated fingerprint regions and the bottom
+progress bar rather than numeric step counters.
 
 ## Enrollment and lifecycle contracts
 
-Two phases only: five center credits then three per cardinal edge (17 units,
+Two phases: five center credits followed by three per cardinal edge (17 units,
 defensive cap 24). Cardinal telemetry uses Center (0), Top (1), Right (3),
 Bottom (5), and Left (7); diagonal slots remain adjacent minima and never carry
 independent credits. Actual patches and fills come from driver/D-Bus telemetry,

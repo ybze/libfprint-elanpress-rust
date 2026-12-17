@@ -1,4 +1,4 @@
-# Thin C libfprint adapter (M3)
+# Thin C libfprint adapter
 
 Authoritative C/helpers/tests: `driver/elanpress/`. Disposable staging/build:
 `scripts/build-libfprint-isolated.sh`, `work/elanpress/build-rust-nix`.
@@ -101,8 +101,7 @@ with no independent progress weight.
 99 until `Completed` and 100 afterwards. Sequence:
 `6, 12, 18, 24, 29, 35, 41, 47, 53, 59, 65, 71, 76, 82, 88, 94, 100`.
 Class stages = 100, production mapper `MAX(previous, MAX(1, pct))`; retries reuse
-percent. Fixed C targets 1..28 remain backward-compatible (including 1..24).
-The GUI does not display any counts.
+percent. Fixed C targets 1..28 are also supported for scripted tests.
 
 Retry errors pass a `NULL` print. Duplicate text is:
 **“Already scanned — shift further or tilt finger toward the highlighted area
@@ -115,8 +114,7 @@ throughout enrollment.
 
 Enrollment retains action/stage/outcome/score/novelty/contact/**clarity**/frames/
 duration_ms, using the existing enrollment quality field. Verification has **no
-clarity field in ABI v2** and no longer feeds NAN to that enrollment formatter.
-Its dedicated production formatter logs only:
+clarity field in ABI v2**; its dedicated log formatter outputs:
 
 `press action=verify matched=... score=... quality_ok=... overlap_pixels=... consistent_neighbors=... best_patch_index=... contact=... frames=... duration_ms=...`
 
