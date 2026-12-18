@@ -40,19 +40,149 @@ Thin-and-light laptops like the Lenovo Xiaoxin Air 14 ship with a narrow ELAN ca
 
 ## Install
 
-Check your reader's USB ID first:
+Check the reader's USB ID:
 
 ```bash
-lsusb | grep -i 04f3:0c4d
+lsusb -d 04f3:0c4d
 ```
 
-If the command lists `04f3:0c4d`, follow the guide for your system. Keep password login available while testing.
+If there's no output, check your reader model before proceeding. Installation changes the fingerprint service for all users. Keep password login available and finish any fingerprint operations before switching services.
 
-| Distribution | Installation |
-| --- | --- |
-| [Arch Linux](packaging/arch/README.md) | Build all three packages with `makepkg -si`. They replace the system `libfprint` and `fprintd`. [Upgrade or roll back](docs/m4-arch-integration.md) |
-| [NixOS](docs/installation.md#nixos) | Import the NixOS module and set `services.elanpress.enable = true;`. |
-| [Debian, Ubuntu, Fedora and other systemd distributions](docs/installation.md#other-linux-distributions) | Build from source and run the daemon from `/opt/elanpress` using a systemd drop-in. |
+Expand the instructions for your distribution. Enrollment has been tested on hardware running Arch Linux. The NixOS and source builds have only been checked in isolation.
+
+<details open>
+<summary><strong>Arch Linux</strong> · Install with makepkg</summary>
+
+Run these commands from a regular user account:
+
+```bash
+sudo pacman -S --needed base-devel git
+git clone https://github.com/ybze/libfprint-elanpress-rust.git
+cd libfprint-elanpress-rust/packaging/arch
+makepkg -si
+```
+
+`makepkg -si` builds the driver, the `fprintd` service and the enrollment app. Review the `pacman` prompts to replace `libfprint` and `fprintd`, and install all three packages together.
+
+If `fprintd` was running before an upgrade, close fingerprint apps and let the old daemon exit when idle before opening the enrollment app.
+
+[Package details](packaging/arch/README.md) · [Upgrades and rollback](docs/m4-arch-integration.md)
+
+</details>
+
+<details>
+<summary><strong>NixOS</strong> · Import the NixOS module</summary>
+
+**1. Add the flake input** to your system's `flake.nix`:
+
+```nix
+inputs.elanpress.url = "github:ybze/libfprint-elanpress-rust";
+```
+
+**2. Enable the module.** Add `elanpress` to the `outputs` arguments, then add the module and setting to your host's existing `modules` list. For a host named `laptop`:
+
+```nix
+outputs = { nixpkgs, elanpress, ... }: {
+  nixosConfigurations.laptop = nixpkgs.lib.nixosSystem {
+    modules = [
+      ./configuration.nix
+      elanpress.nixosModules.default
+      { services.elanpress.enable = true; }
+    ];
+  };
+};
+```
+
+Remove any conflicting `services.fprintd.package` override and disable TOD. For enrollment and verification alone, you only need to enable `services.elanpress.enable`.
+
+**3. Build and switch.** Run these commands from your system configuration directory, replacing `laptop` with your configuration name:
+
+```bash
+sudo nixos-rebuild build --flake .#laptop
+sudo nixos-rebuild switch --flake .#laptop
+```
+
+[Installation without flakes and system rollback](docs/installation.md#nixos)
+
+</details>
+
+<details>
+<summary><strong>Debian, Ubuntu, Fedora and other systemd distributions</strong> · Build from source</summary>
+
+Keep your distribution's `fprintd` package and command-line tools. A systemd drop-in runs the daemon from `/opt/elanpress`. You'll need to update the files in that directory yourself.
+
+**1. Install dependencies.** Choose the command for your distribution.
+
+Debian 13, Ubuntu 24.04 and newer:
+
+```bash
+sudo apt install --no-install-recommends fprintd polkitd git build-essential meson \
+  ninja-build pkg-config patch patchelf gettext python3 \
+  libglib2.0-dev libgusb-dev libgtk-4-dev libpolkit-gobject-1-dev
+```
+
+Fedora:
+
+```bash
+sudo dnf install fprintd polkit git gcc gcc-c++ meson ninja-build \
+  pkgconf-pkg-config patch patchelf gettext python3 glib2-devel \
+  libgusb-devel gtk4-devel polkit-devel
+```
+
+**2. Check the toolchain and service.** You'll need Rust 1.88 or newer, matching Cargo and GTK 4.12 or newer. You can install stable Rust with [rustup](https://rustup.rs/).
+
+```bash
+rustc --version
+cargo --version
+pkg-config --modversion gtk4
+systemctl cat fprintd.service
+grep '^SystemdService=' /usr/share/dbus-1/system-services/net.reactivated.Fprint.service
+```
+
+Look for `BusName=net.reactivated.Fprint` in the unit and `SystemdService=fprintd.service` in the last command's output. Stop if the service already has a custom launch command or your security policy blocks execution from `/opt`. Do not disable SELinux or AppArmor.
+
+**3. Build** as a regular user in your distribution's native shell:
+
+```bash
+git clone https://github.com/ybze/libfprint-elanpress-rust.git
+cd libfprint-elanpress-rust
+stage=$(./packaging/linux/build.sh) && printf '%s\n' "$stage"
+```
+
+**4. Install and switch services.** A successful build prints the staging directory. Stay in the same terminal and check that the destination paths are free before running these first-install commands:
+
+```bash
+(
+  set -eu
+  test -x "${stage:?}/libexec/fprintd"
+  test ! -e /etc/systemd/system/fprintd.service.d/elanpress.conf
+  sudo mkdir -p /opt /usr/local/bin
+  sudo mkdir -m755 /opt/elanpress
+  sudo install -Dm755 "$stage/lib/libfprint-2.so.2" /opt/elanpress/lib/libfprint-2.so.2
+  sudo install -Dm755 "$stage/libexec/fprintd" /opt/elanpress/libexec/fprintd
+  sudo install -Dm755 "$stage/bin/elanpress-enroll-gui" /opt/elanpress/bin/elanpress-enroll-gui
+  sudo ln -s /opt/elanpress/bin/elanpress-enroll-gui /usr/local/bin/elanpress-enroll-gui
+  sudo install -Dm644 packaging/linux/elanpress.conf /etc/systemd/system/fprintd.service.d/elanpress.conf
+  sudo systemctl daemon-reload
+  sudo systemctl try-restart fprintd.service
+)
+```
+
+Run `systemctl show -p ExecStart fprintd.service` and check that the executable is `/opt/elanpress/libexec/fprintd`.
+
+[Updates and rollback](docs/installation.md#rollback-and-updates)
+
+</details>
+
+### Check the installation
+
+Run as your usual user:
+
+```bash
+fprintd-list "$USER"
+```
+
+If the ELAN reader is listed, you're ready to enroll. The message `has no fingers enrolled` is normal on first use. If you see `No devices available`, check the USB ID and inspect the service logs with `journalctl -u fprintd.service -b`.
 
 ## Enroll & verify
 
