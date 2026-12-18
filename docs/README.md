@@ -9,6 +9,7 @@
 ## For users
 
 - [`../README.md`](../README.md) — Project overview, installation, and enrollment quick start.
+- [NixOS and other Linux distributions](installation.md) — NixOS module, systemd source installation, and rollback.
 - [`m4-arch-integration.md`](m4-arch-integration.md) — Arch Linux installation, upgrades, guided enrollment, optional `--direct` / FP3 CLI tools, and package rollback.
 - [`../packaging/arch/README.md`](../packaging/arch/README.md) — Split Arch `PKGBUILD` layout, upgrade rules, finger-slot mappings, and isolated packaging checks.
 

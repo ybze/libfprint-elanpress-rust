@@ -8,10 +8,10 @@
 
 [English](README.md) · **简体中文**
 
-[安装](#安装arch-linux) · [录入与验证](#录入与验证) · [适用范围](#适用范围与说明) · [开发文档](docs/development.zh-CN.md) · [文档索引](docs/README.zh-CN.md)
+[安装](#安装) · [录入与验证](#录入与验证) · [适用范围](#适用范围与说明) · [开发文档](docs/development.zh-CN.md) · [文档索引](docs/README.zh-CN.md)
 
 ![ELAN 04f3:0c4d](https://img.shields.io/badge/ELAN-04f3%3A0c4d-111827?style=flat-square)
-![Arch Linux PKGBUILD](https://img.shields.io/badge/Arch_Linux-PKGBUILD-0067C0?style=flat-square)
+[![Linux 安装](https://img.shields.io/badge/Linux-Installation-0067C0?style=flat-square)](#安装)
 ![License](https://img.shields.io/badge/License-LGPL--2.1%20%2F%20GPL--2.0-16A34A?style=flat-square)
 
 </div>
@@ -38,25 +38,21 @@
 - **可视化引导录入** — 绿色标记已录入区域，蓝色提示下一步按压边缘，跟着画面补齐整个指腹即可。
 - **原生接入 `fprintd`** — 选择手指点击 **Enroll**，按系统提示授权后直接保存到 `fprintd`。
 
-## 安装（Arch Linux）
+## 安装
 
-先确认你的设备是否为对应的 ELAN 指纹传感器：
+先查看指纹传感器的 USB ID：
 
 ```bash
 lsusb | grep -i 04f3:0c4d
 ```
 
-在普通 Arch 终端中（需已安装 `base-devel` 与 `git`）拉取并安装：
+如果能看到 `04f3:0c4d`，按下表选择安装方式。测试期间请保留密码登录。
 
-```bash
-git clone https://github.com/ybze/libfprint-elanpress-rust.git
-cd libfprint-elanpress-rust/packaging/arch
-makepkg -si
-```
-
-这会在一次 pacman 事务中同时安装三个配套包（`libfprint-elanpress-rust`、`fprintd-elanpress`、`elanpress-enroll-gui`），替换系统原有的 `libfprint` 与 `fprintd`。请确保密码登录正常，并核对 pacman 的包替换提示。
-
-详细的安装、升级与回退步骤见 [Arch 安装与回退指南](docs/m4-arch-integration.md) 与 [Arch 打包说明](packaging/arch/README.zh-CN.md)。
+| 发行版 | 安装方式 |
+| --- | --- |
+| [Arch Linux](packaging/arch/README.zh-CN.md) | 用 `makepkg -si` 安装三个配套包，替换系统的 `libfprint` 和 `fprintd`。[升级与回退](docs/m4-arch-integration.md) |
+| [NixOS](docs/installation.zh-CN.md#nixos) | 导入 NixOS 模块，设置 `services.elanpress.enable = true;`。 |
+| [Debian、Ubuntu、Fedora 等使用 systemd 的发行版](docs/installation.zh-CN.md#其他-linux-发行版) | 从源码构建，通过 systemd 配置让服务从 `/opt/elanpress` 启动。 |
 
 ## 录入与验证
 
@@ -72,12 +68,12 @@ elanpress-enroll-gui
 
 > **已有指纹时注意**：建议先点 **Test Verify** 测试，或换一根未录入的手指尝试。确认 **Replace** 后，`fprintd` 会在新录入完成前删除原有指纹，中途取消无法恢复。
 
-安装和录入不会改动 PAM。确认本机验证可靠后，如需接入系统登录或其他应用认证，请参考对应发行版或软件的文档。
+如需在系统登录或应用中使用指纹，请先确认本机验证可靠，再参考发行版或应用的认证配置文档。
 
 ## 适用范围与说明
 
 - **已验证硬件**：联想小新 Air 14（Arch Linux），ELAN USB `04f3:0c4d`，FW `0x0187`（`150×52`）。
-- **单驱动构建**：当前打包只启用了 `04f3:0c4d`；安装期间其他型号指纹设备不会启用。
+- **硬件支持**：本项目的服务只支持 `04f3:0c4d`。启用后，其他型号的指纹设备无法通过 `fprintd` 使用。
 - **测试边界**：目前仅在单人单机上完成测试，并非面向大众人群的安全误识率认证。安装后请自行测试异指拒识与休眠唤醒。
 - **静态模板**：指纹录入后保持静态，暂不支持验证后在线自学习。
 

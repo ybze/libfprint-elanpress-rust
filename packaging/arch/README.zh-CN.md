@@ -12,10 +12,11 @@
 
 ## 编译与安装
 
-在普通 Arch 终端中执行（**不要在 Nix shell 中运行**），需已安装 `base-devel` 与 `git`：
+安装 `base-devel` 和 `git` 后，在普通 Arch 终端中执行：
 
 ```bash
-cd packaging/arch
+git clone https://github.com/ybze/libfprint-elanpress-rust.git
+cd libfprint-elanpress-rust/packaging/arch
 makepkg -si
 ```
 

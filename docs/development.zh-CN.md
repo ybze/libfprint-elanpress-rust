@@ -48,7 +48,14 @@ fprintd-elanpress               设备独占、Polkit 授权、FP3 模板持久�
 
 ## 隔离开发与测试（Nix）
 
-所有编译与自动化测试均在 Nix 环境中隔离完成，不安装系统包，也不改动宿主机 `fprintd` 或 PAM。
+系统安装见 [NixOS 与其他 Linux 发行版](installation.zh-CN.md)。在仓库根目录执行以下命令可检查打包结果，不会启用系统服务：
+
+```bash
+nix flake check
+nix develop .#m5 -c ./packaging/linux/build.sh --check
+```
+
+前者对 NixOS 模块求值，构建驱动、服务和录入界面，检查服务注册与链接路径，并渲染合成预览图。后者验证通用源码构建，退出时清理临时产物。两者均不测试真实系统授权或指纹传感器。
 
 ### 准备固定版本上游源码
 

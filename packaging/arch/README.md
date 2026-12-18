@@ -12,10 +12,11 @@
 
 ## Build & install
 
-Run in a regular Arch shell (**not Nix**), with `base-devel` and `git` installed:
+Install `base-devel` and `git`, then run these commands in a regular Arch shell:
 
 ```bash
-cd packaging/arch
+git clone https://github.com/ybze/libfprint-elanpress-rust.git
+cd libfprint-elanpress-rust/packaging/arch
 makepkg -si
 ```
 

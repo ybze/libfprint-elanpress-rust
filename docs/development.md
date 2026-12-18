@@ -48,7 +48,14 @@ Additional workspace crates:
 
 ## Isolated development & testing (Nix)
 
-All builds and automated tests run inside Nix without installing host packages or touching system `fprintd` / PAM.
+For system installation, see [NixOS and other Linux distributions](installation.md). To check the installable packages without activating them, run from the repository root:
+
+```bash
+nix flake check
+nix develop .#m5 -c ./packaging/linux/build.sh --check
+```
+
+The flake check evaluates the NixOS module, builds the driver, daemon and GUI, checks service registration and library paths, and renders a synthetic preview. The second command checks the source build and discards its temporary files. Neither test exercises live system authorization or a physical reader.
 
 ### Prerequisites for full driver / `fprintd` tests
 

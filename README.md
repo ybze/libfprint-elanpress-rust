@@ -8,10 +8,10 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-[Install](#install-arch-linux) · [Enroll](#enroll--verify) · [Compatibility](#compatibility--notes) · [Developer Guide](docs/development.md) · [Docs](docs/README.md)
+[Install](#install) · [Enroll](#enroll--verify) · [Compatibility](#compatibility--notes) · [Developer Guide](docs/development.md) · [Docs](docs/README.md)
 
 ![ELAN 04f3:0c4d](https://img.shields.io/badge/ELAN-04f3%3A0c4d-111827?style=flat-square)
-![Arch Linux PKGBUILD](https://img.shields.io/badge/Arch_Linux-PKGBUILD-0067C0?style=flat-square)
+[![Linux installation](https://img.shields.io/badge/Linux-Installation-0067C0?style=flat-square)](#install)
 ![License](https://img.shields.io/badge/License-LGPL--2.1%20%2F%20GPL--2.0-16A34A?style=flat-square)
 
 </div>
@@ -38,25 +38,21 @@ Thin-and-light laptops like the Lenovo Xiaoxin Air 14 ship with a narrow ELAN ca
 - **Visual guided enrollment** — green marks captured regions and blue guides you toward each remaining edge until your fingertip is covered.
 - **Native `fprintd` integration** — pick a finger, click **Enroll**, authorize as usual, and your print is saved straight to the system service.
 
-## Install (Arch Linux)
+## Install
 
-First, check that your laptop has the matching ELAN sensor:
+Check your reader's USB ID first:
 
 ```bash
 lsusb | grep -i 04f3:0c4d
 ```
 
-Then build and install from a regular Arch shell (with `base-devel` and `git` installed):
+If the command lists `04f3:0c4d`, follow the guide for your system. Keep password login available while testing.
 
-```bash
-git clone https://github.com/ybze/libfprint-elanpress-rust.git
-cd libfprint-elanpress-rust/packaging/arch
-makepkg -si
-```
-
-This builds and installs three matching packages together (`libfprint-elanpress-rust`, `fprintd-elanpress`, and `elanpress-enroll-gui`), replacing system `libfprint` and `fprintd`. Keep password login available and review pacman's replacement prompts before confirming.
-
-For detailed install, upgrade, and rollback steps, see the [Arch guide](docs/m4-arch-integration.md) and [Arch packaging README](packaging/arch/README.md).
+| Distribution | Installation |
+| --- | --- |
+| [Arch Linux](packaging/arch/README.md) | Build all three packages with `makepkg -si`. They replace the system `libfprint` and `fprintd`. [Upgrade or roll back](docs/m4-arch-integration.md) |
+| [NixOS](docs/installation.md#nixos) | Import the NixOS module and set `services.elanpress.enable = true;`. |
+| [Debian, Ubuntu, Fedora and other systemd distributions](docs/installation.md#other-linux-distributions) | Build from source and run the daemon from `/opt/elanpress` using a systemd drop-in. |
 
 ## Enroll & verify
 
@@ -77,7 +73,7 @@ Enrollment and verification do not modify PAM. Once verification works reliably 
 ## Compatibility & notes
 
 - **Tested hardware**: Lenovo Xiaoxin Air 14 (Arch Linux), ELAN USB `04f3:0c4d`, FW `0x0187` (`150×52`).
-- **Single-driver build**: only `04f3:0c4d` is enabled in this package; other fingerprint readers are disabled while it is installed.
+- **Reader support**: the Elanpress service only handles `04f3:0c4d`. Other readers will be unavailable through `fprintd` while it is active.
 - **Validation scope**: tested on a single user and sensor so far — not a population-scale security certification. Test different-finger rejection and suspend/resume on your own hardware.
 - **Static templates**: templates stay fixed after enrollment (no post-match online learning).
 

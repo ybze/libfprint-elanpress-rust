@@ -1,5 +1,5 @@
 {
-  description = "Isolated development shell for ELAN 04f3:0c4d press fingerprint engine";
+  description = "ELAN 04f3:0c4d fingerprint driver, guided enrollment and development shells";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -11,6 +11,16 @@
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
     in
     {
+      packages = forAllSystems (pkgs: import ./packaging/nix/packages.nix { inherit pkgs; });
+      nixosModules.default = import ./packaging/nix/module.nix;
+      checks = forAllSystems (pkgs: {
+        nixos = import ./packaging/nix/check.nix {
+          inherit pkgs nixpkgs;
+          module = self.nixosModules.default;
+          packages = self.packages.${pkgs.stdenv.hostPlatform.system};
+        };
+      });
+
       devShells = forAllSystems (pkgs: rec {
         m5 = pkgs.mkShell {
           inputsFrom = [ default ];
